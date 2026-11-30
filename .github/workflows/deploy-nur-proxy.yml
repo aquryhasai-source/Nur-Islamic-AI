@@ -31,6 +31,10 @@ jobs:
         with:
           version: latest
       - name: Check token is present
-        run: test -n "$SUPABASE_ACCESS_TOKEN" || { echo "::error::Add the SUPABASE_ACCESS_TOKEN repo secret first (Settings > Secrets and variables > Actions)."; exit 1; }
-      - name: Deploy nur-proxy (verify_jwt off: the function does its own auth)
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::Add the SUPABASE_ACCESS_TOKEN repo secret first (Settings, Secrets and variables, Actions)."
+            exit 1
+          fi
+      - name: Deploy nur-proxy (JWT check off, the function does its own auth)
         run: supabase functions deploy nur-proxy --project-ref "$PROJECT_REF" --no-verify-jwt
