@@ -1,0 +1,36 @@
+# Deploys the nur-proxy Edge Function to Supabase.
+# Needs one repo secret: SUPABASE_ACCESS_TOKEN (Supabase dashboard -> Account -> Access Tokens).
+# Runs on pushes to this feature branch (touching nur-proxy) and can be started by hand (Actions tab -> Run workflow,
+# available once this file is on the default branch).
+name: Deploy nur-proxy
+
+on:
+  push:
+    branches: [feat/nur-proxy-hybrid-search-wiring]
+    paths:
+      - "supabase/functions/nur-proxy/**"
+      - ".github/workflows/deploy-nur-proxy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-nur-proxy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: dvcuisgpptxhjgiasqlp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Check token is present
+        run: test -n "$SUPABASE_ACCESS_TOKEN" || { echo "::error::Add the SUPABASE_ACCESS_TOKEN repo secret first (Settings > Secrets and variables > Actions)."; exit 1; }
+      - name: Deploy nur-proxy (verify_jwt off: the function does its own auth)
+        run: supabase functions deploy nur-proxy --project-ref "$PROJECT_REF" --no-verify-jwt
