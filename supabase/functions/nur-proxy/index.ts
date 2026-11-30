@@ -6,6 +6,10 @@ import {
   parseVerifierOutput, extractClaimsCore, finalizeAnswer,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
+import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
+import { qdrantConfigFromEnv, createQdrantClient } from "./qdrant.ts";
+import { embeddingProviderFromEnv } from "./embeddings.ts";
+import { HADITH_COLLECTION_LABELS, mapQuranResults, mapHadithResults } from "./evidenceMap.ts";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CONFIGURATION
@@ -79,6 +83,26 @@ interface EvidenceBundle {
   hadith: HadithRecord[];
   scholarly: ScholarlyRuling[];
   entities: EntityRecord[];
+  retrieval?: RetrievalInfo; // how the Quran/Hadith evidence was found (logging only; never shown to users)
+}
+
+// Per-side summary of one hybrid search. Contains no question text.
+interface SideInfo {
+  mode: string;            // hybrid | lexical_only | vector_only
+  degraded: boolean;       // semantic side was expected but unavailable
+  vector: number;          // candidates from Qdrant
+  lexical: number;         // candidates from Postgres keyword search
+  kept: number;            // after hydration + app-compatibility filtering
+  vectorMs?: number;
+  lexicalMs?: number;
+  vectorSkipped?: string;  // "unconfigured" | "circuit_open"
+  vectorError?: string;
+  dropped?: Record<string, number>;
+}
+interface RetrievalInfo {
+  quran?: SideInfo;
+  hadith?: SideInfo;
+  legacyFallback: string[]; // sides that fell back to the pre-hybrid retrieval ("quran", "hadith")
 }
 
 interface QueryAnalysis {
@@ -518,14 +542,7 @@ async function searchQuranFts(supabase: any, query: string): Promise<QuranVerse[
 // HADITH RETRIEVAL: SEMANTIC + TOPIC MAP (Phase 1)
 // ──────────────────────────────────────────────────────────────────────────────
 
-const COLL_LABELS: Record<string, string> = {
-  bukhari:  "Sahih Bukhari",
-  muslim:   "Sahih Muslim",
-  abudawud: "Abu Dawud",
-  tirmidhi: "Tirmidhi",
-  nasai:    "An-Nasai",
-  ibnmajah: "Ibn Majah",
-};
+const COLL_LABELS: Record<string, string> = HADITH_COLLECTION_LABELS;
 
 const TOPIC_MAP: { key: string; kw: string[]; refs: { c: string; n: number }[] }[] = [
   { key:"intention", kw: ["intention","niyyah","niyyat","actions judged","deeds judged"], refs: [{ c:"bukhari",n:1 }] },
@@ -704,21 +721,107 @@ async function detectEntities(supabase: any, query: string): Promise<EntityRecor
 // EVIDENCE BUNDLE ASSEMBLY
 // ──────────────────────────────────────────────────────────────────────────────
 
+// How many passages each side hands to the relevance grader. The hadith side over-fetches because results the
+// app cannot open (Muwatta Malik, sub-numbered refs such as "1132.2") are dropped after hydration.
+const SEARCH_QURAN_K = 8;
+const SEARCH_HADITH_K = 8;
+const SEARCH_HADITH_FETCH = 16;
+
+function sideInfo(outcome: SearchOutcome, kept: number, dropped: Record<string, number>): SideInfo {
+  const d = outcome.diagnostics;
+  return {
+    mode: outcome.mode, degraded: outcome.degraded, vector: d.vectorCount, lexical: d.lexicalCount, kept,
+    vectorMs: d.vectorMs, lexicalMs: d.lexicalMs, vectorSkipped: d.vectorSkipped, vectorError: d.vectorError,
+    dropped: Object.keys(dropped).length ? dropped : undefined,
+  };
+}
+
+// Hybrid retrieval over islamic_texts: Qdrant (semantic) + Postgres keyword search, fused (RRF) and hydrated from
+// Supabase. A side that fails entirely comes back as null so the caller can use the legacy retrieval for it.
+// Qdrant or Gemini being unconfigured, slow or down degrades to keyword-only inside searchService (never throws).
+async function searchEvidence(
+  supabase: any,
+  semanticQuery: string,
+  lexicalQuery: string,
+): Promise<{ quran: QuranVerse[] | null; hadith: HadithRecord[] | null; info: RetrievalInfo }> {
+  const qdrantCfg = qdrantConfigFromEnv((k) => Deno.env.get(k));
+  const embedder = qdrantCfg ? embeddingProviderFromEnv((k) => Deno.env.get(k)) : null;
+  const service = createSearchService({
+    db: createSupabaseDb(supabase),
+    qdrant: qdrantCfg && embedder ? createQdrantClient(qdrantCfg) : null,
+    embedder,
+  });
+  const info: RetrievalInfo = { legacyFallback: [] };
+
+  const [q, h] = await Promise.allSettled([
+    service.search(semanticQuery, { sourceType: "quran", finalK: SEARCH_QURAN_K, lexicalQuery }),
+    service.search(semanticQuery, { sourceType: "hadith", finalK: SEARCH_HADITH_FETCH, lexicalQuery }),
+  ]);
+
+  let quran: QuranVerse[] | null = null;
+  if (q.status === "fulfilled") {
+    const m = mapQuranResults(q.value.results, SEARCH_QURAN_K);
+    quran = m.items;
+    info.quran = sideInfo(q.value, m.items.length, m.dropped);
+  } else {
+    console.error("[Search] quran search failed:", String(q.reason?.message ?? q.reason).slice(0, 200));
+  }
+
+  let hadith: HadithRecord[] | null = null;
+  if (h.status === "fulfilled") {
+    const m = mapHadithResults(h.value.results, SEARCH_HADITH_K);
+    hadith = m.items;
+    info.hadith = sideInfo(h.value, m.items.length, m.dropped);
+  } else {
+    console.error("[Search] hadith search failed:", String(h.reason?.message ?? h.reason).slice(0, 200));
+  }
+  return { quran, hadith, info };
+}
+
+function formatSide(s?: SideInfo): string {
+  if (!s) return "none";
+  const parts = [`mode=${s.mode}`, `deg=${s.degraded}`, `v=${s.vector}`, `l=${s.lexical}`, `kept=${s.kept}`, `ms=${s.vectorMs ?? "-"}/${s.lexicalMs ?? "-"}`];
+  if (s.vectorSkipped) parts.push(`skipped=${s.vectorSkipped}`);
+  if (s.vectorError) parts.push(`err=${s.vectorError}`);
+  if (s.dropped) parts.push(`dropped=${JSON.stringify(s.dropped)}`);
+  return parts.join(",");
+}
+
 async function assembleEvidence(
   supabase: any,
   query: string,
   analysis: QueryAnalysis,
+  semanticQuery: string = query,
 ): Promise<EvidenceBundle> {
-  const [quran, { records: hadiths }, entities, scholarly] = await Promise.all([
-    searchQuranLexical(supabase, query).catch(e => {
-      console.error("[Quran] lexical RPC failed, using FTS fallback:", e);
-      return searchQuranFts(supabase, query);
+  // `query` is the synonym-expanded text (good for keyword matching); `semanticQuery` is the user's own wording
+  // (better for the embedding model). The legacy paths below keep using the expanded text exactly as before.
+  const [searched, entities, scholarly] = await Promise.all([
+    searchEvidence(supabase, semanticQuery, query).catch((e) => {
+      console.error("[Search] unexpected failure, using legacy retrieval:", String(e?.message ?? e).slice(0, 200));
+      return null;
     }),
-    retrieveHadiths(query),
     detectEntities(supabase, query),
     retrieveScholarlyRulings(supabase, analysis),
   ]);
-  return { quran, hadith: hadiths, scholarly, entities };
+
+  const retrieval: RetrievalInfo = searched?.info ?? { legacyFallback: [] };
+  let quran = searched?.quran ?? null;
+  let hadiths = searched?.hadith ?? null;
+
+  if (!quran) {
+    retrieval.legacyFallback.push("quran");
+    quran = await searchQuranLexical(supabase, query).catch((e) => {
+      console.error("[Quran] lexical RPC failed, using FTS fallback:", e);
+      return searchQuranFts(supabase, query);
+    });
+  }
+  if (!hadiths) {
+    retrieval.legacyFallback.push("hadith");
+    hadiths = (await retrieveHadiths(query)).records;
+  }
+
+  console.log(`[RAG] search quran(${formatSide(retrieval.quran)}) hadith(${formatSide(retrieval.hadith)}) legacy=${retrieval.legacyFallback.join("+") || "none"}`);
+  return { quran, hadith: hadiths, scholarly, entities, retrieval };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1385,7 +1488,7 @@ Deno.serve(async (req: Request) => {
     console.log(`[RAG] expanded query: ${ragQuery.slice(0, 120)}...`);
 
     // Retrieval → relevance grading (fail closed)
-    const retrieved = await assembleEvidence(supabase, ragQuery, analysis);
+    const retrieved = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion);
     const graded = await gradeEvidence(cleanQuestion, retrieved);
     const evidence = graded.evidence;
     console.log(`[RAG] retrieved quran=${retrieved.quran.length} hadith=${retrieved.hadith.length} scholarly=${retrieved.scholarly.length} | grader=${graded.status} kept=${graded.kept}/${graded.candidates} | final quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
@@ -1466,6 +1569,7 @@ Deno.serve(async (req: Request) => {
       classification_confidence: analysis.confidence, citation_issues: hadCitationIssues,
       safe_to_log: isSafeToLog, topic_keys: topicKeys,
       grader: graded.status, grader_kept: graded.kept, grader_candidates: graded.candidates,
+      retrieval: retrieved.retrieval,
       verification, claims: claims.length, removed_sentences: final.removedSentences,
       school_sentences_removed: final.schoolSentencesRemoved,
       abstained: final.abstained,

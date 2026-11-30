@@ -56,6 +56,7 @@ export interface SearchOptions {
   lexicalWeight?: number;       // default 1
   sourceType?: SourceType;      // restrict to quran or hadith
   grade?: Grade;                // restrict hadith to one grade (applies to the vector side)
+  lexicalQuery?: string;        // optional different text for the keyword side (e.g. synonym-expanded); default = query
 }
 
 export type SearchMode = "hybrid" | "lexical_only" | "vector_only";
@@ -223,7 +224,9 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
 
   return {
     async search(rawQuery, opts = {}) {
-      const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, 500);
+      const clean = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 500);
+      const query = clean(rawQuery);
+      const lexicalQuery = opts.lexicalQuery ? clean(opts.lexicalQuery) || query : query;
       const o = {
         vectorTopK: opts.vectorTopK ?? 15,
         lexicalTopK: opts.lexicalTopK ?? 15,
@@ -270,7 +273,7 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
         });
 
       // ---- lexical branch -------------------------------------------------------------------------
-      const lexicalBranch: Promise<LexicalHit[]> = db.lexical(query, o.lexicalTopK, opts.sourceType).then((hits) => {
+      const lexicalBranch: Promise<LexicalHit[]> = db.lexical(lexicalQuery, o.lexicalTopK, opts.sourceType).then((hits) => {
         diagnostics.lexicalMs = Date.now() - t0;
         return hits;
       });
