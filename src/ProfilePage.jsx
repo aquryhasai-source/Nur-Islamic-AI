@@ -108,7 +108,7 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
                 {unlocked ? (
                   <div style={{ marginTop:"14px", display:"flex", alignItems:"center", gap:"10px", fontSize:`${14*ts}px`, fontWeight:700, color:"var(--green)" }}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
-                    Lifetime Access — Unlimited
+                    Pro — Unlimited
                   </div>
                 ) : (
                   <>
@@ -212,7 +212,7 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
         <span style={labelStyle}>Today's Usage</span>
         <div style={{ background:cardBg, border:`1px solid ${goldBdr}`, borderRadius:"14px", padding:"16px 18px", marginBottom:"8px" }}>
           {unlocked ? (
-            <div style={{ display:"flex", alignItems:"center", gap:"8px", color:"var(--green)", fontSize:`${14 * textSize}px`, fontWeight:600 }}><Icon n="spark" size={14}/>Lifetime Access — Unlimited</div>
+            <div style={{ display:"flex", alignItems:"center", gap:"8px", color:"var(--green)", fontSize:`${14 * textSize}px`, fontWeight:600 }}><Icon n="spark" size={14}/>Pro — Unlimited</div>
           ) : (
             <>
               <div style={{ display:"flex", justifyContent:"space-between", marginBottom:"10px" }}>

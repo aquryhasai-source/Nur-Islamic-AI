@@ -184,8 +184,8 @@ A `setInterval` running every 60 seconds compares the locally cached date agains
 
 The `GetProPage` component performs a runtime country detection call (`ipapi.co/json`) and routes users to the appropriate payment provider:
 
-- **India (`country_code === "IN"`)** → Razorpay checkout at ₹299 (UPI, Net Banking, Wallets)
-- **Rest of World** → Lemon Squeezy checkout at $2.99 (Cards, PayPal)
+- **India (`country_code === "IN"`)** → Razorpay checkout at ₹99/month (UPI, Net Banking, Wallets)
+- **Rest of World** → Lemon Squeezy checkout at $2.99/month (Cards, PayPal)
 
 Successful payment triggers license key issuance; the user redeems the key via the in-app code entry form, which the Edge Function validates against the database before setting `nur_unlocked = true` in `localStorage` and returning `remaining: 999`.
 
@@ -286,7 +286,7 @@ In your Supabase dashboard, go to **Settings → Edge Functions → Secrets** an
 | `SUPPORT_REPLY_TO` | e.g., `support@yourdomain.com` |
 | `RZP_PRO_LINK_IDS` | Comma-separated Razorpay payment link IDs |
 | `RZP_PRO_SHORT_URLS` | Comma-separated Razorpay short URLs |
-| `RZP_PRO_AMOUNT_PAISE` | `29900` (₹299) |
+| `RZP_PRO_AMOUNT_PAISE` | `9900` (₹99) — must equal the Pro plan amount in paise |
 | `NUR_GLOBAL_DAILY_CAP` | `5000` (optional) |
 | `NUR_REQUIRE_DEVICE_KEY` | `1` to enforce device key (optional) |
 | `NUR_CLASSIFICATION_CONFIDENCE_THRESHOLD` | `0.75` (optional) |

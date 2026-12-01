@@ -3,6 +3,8 @@ import { PROXY_URL, KEYS, deviceHeaders } from "./utils.js";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
 
+// TODO(before merge): these still point at the OLD one-time checkouts (₹299 / $2.99).
+// Replace both with the new monthly subscription links (₹99/mo Razorpay, $2.99/mo Lemon Squeezy).
 const LS_URL = "https://yasirhaquecreativelabs.lemonsqueezy.com/checkout/buy/c19a2e49-4416-4cf7-b9b5-2f8140da3962";
 const RZ_URL = "https://rzp.io/rzp/RxurFTj";
 
@@ -12,7 +14,7 @@ const PIco = ({ d, size = 18, sw = 1.8 }) => (
 const MOON = "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z";
 
 const PRO_FEATURES = [
-  { svg: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 1 0 0-17ZM6 6l12 12", label: "Remove all ads — clean experience forever" },
+  { svg: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 1 0 0-17ZM6 6l12 12", label: "Remove all ads — a clean, distraction-free experience" },
   { svg: "M12 12c-1.5-2.2-3-3.5-4.8-3.5a3.5 3.5 0 1 0 0 7c1.8 0 3.3-1.3 4.8-3.5Zm0 0c1.5 2.2 3 3.5 4.8 3.5a3.5 3.5 0 1 0 0-7c-1.8 0-3.3 1.3-4.8 3.5Z", label: "Unlimited AI reflections daily" },
   { svg: "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.4A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z", label: "Support NŪR's ongoing development" },
   { svg: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z", label: "Priority access to new features" },
@@ -68,7 +70,7 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
   };
 
   const payUrl  = isIndia ? RZ_URL  : LS_URL;
-  const price   = isIndia ? "₹299"  : "$2.99";
+  const price   = isIndia ? "₹99"   : "$2.99";
   const payNote = isIndia ? "UPI · Cards · Net Banking · Wallets" : "Cards · PayPal · Worldwide";
 
 
@@ -91,7 +93,7 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
         <div className="nur-ph" style={{ display:"flex", alignItems:"center", padding:"12px 16px", flexShrink:0 }}>
           <div className="nur-ph-title" style={{ flex:1 }}>
             <span>Get Pro</span>
-            <span style={{ display:"block" }}><span style={{ display:"block", marginTop:"8px", fontSize:"calc(13.5px * var(--ts, 1))", fontWeight:500, color:"var(--dim)" }}>One payment. No ads, no daily limit, yours for good.</span></span>
+            <span style={{ display:"block" }}><span style={{ display:"block", marginTop:"8px", fontSize:"calc(13.5px * var(--ts, 1))", fontWeight:500, color:"var(--dim)" }}>Monthly subscription. No ads, no daily limit.</span></span>
           </div>
         </div>
 
@@ -132,16 +134,16 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
               <div lang="ar" dir="rtl" style={{ marginTop:"26px", fontFamily:"var(--font-ar)", fontSize:fs(36), lineHeight:1.5, color:gold }}>طَلَبُ الْعِلْمِ فَرِيضَةٌ</div>
               <div style={{ marginTop:"4px", fontSize:fs(12.5), fontWeight:500, color:"var(--faint)" }}>"Seeking knowledge is an obligation" — Ibn Mājah</div>
               <div style={{ margin:"20px auto 0", maxWidth:"400px", fontSize:fs(14), fontWeight:500, lineHeight:1.75, color:textDim }}>
-                All features are free. Pro removes ads and lifts the daily chat limit — a one-time payment to support NŪR forever.
+                All features are free. Pro removes ads and lifts the daily chat limit — a monthly subscription that supports NŪR's ongoing development.
               </div>
               <a href={payUrl} target="_blank" rel="noreferrer" className="gp-cta"
                 style={{ margin:"28px auto 0", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"4px", width:"100%", maxWidth:"340px", minHeight:"74px", boxSizing:"border-box", borderRadius:"20px", background:"var(--goldFill)", color:"var(--onGold)", textDecoration:"none", boxShadow:"0 10px 30px -12px var(--gold)", fontFamily:"var(--font-body)" }}>
-                <span style={{ display:"flex", alignItems:"center", gap:"9px", fontSize:fs(18), fontWeight:700 }}><Ico d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/>Go Ad‑Free — {price}</span>
+                <span style={{ display:"flex", alignItems:"center", gap:"9px", fontSize:fs(18), fontWeight:700 }}><Ico d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/>Go Ad‑Free — {price}/month</span>
                 <span style={{ fontSize:fs(11.5), fontWeight:500, opacity:0.8 }}>{payNote}</span>
               </a>
               <div style={{ marginTop:"14px", display:"flex", alignItems:"center", justifyContent:"center", gap:"7px", fontSize:fs(12), fontWeight:500, color:"var(--faint)" }}>
                 <Ico size={14}><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></Ico>
-                One-time payment · Yours forever
+                Monthly subscription · Renews every month
               </div>
             </section>
 
@@ -205,15 +207,15 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
             "Seeking knowledge is an obligation" — Ibn Mājah
           </div>
           <div style={{ color:textDim, fontSize:`${12*textSize}px`, lineHeight:1.7, marginBottom:"28px", maxWidth:"280px", margin:"0 auto 28px" }}>
-            All features are free. Pro removes ads and lifts the daily chat limit — a one-time payment to support NŪR forever.
+            All features are free. Pro removes ads and lifts the daily chat limit — a monthly subscription that supports NŪR's ongoing development.
           </div>
 
           <a href={payUrl} target="_blank" rel="noreferrer"
             style={{ display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"6px", width:"100%", maxWidth:"300px", background:"var(--goldFill)", borderRadius:"18px", color:"var(--onGold)", padding:"18px 24px", fontSize:`${18*textSize}px`, fontWeight:800, textDecoration:"none", margin:"0 auto", boxShadow:`0 6px 28px ${"var(--line)"}`, fontFamily:"inherit" }}>
-            <span style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"9px" }}><PIco d={MOON} size={19}/>Go Ad‑Free — {price}</span>
+            <span style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"9px" }}><PIco d={MOON} size={19}/>Go Ad‑Free — {price}/month</span>
             <span style={{ fontSize:`${11*textSize}px`, fontWeight:400, opacity:0.8 }}>{payNote}</span>
           </a>
-          <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginTop:"10px" }}>One-time payment · Yours forever</div>
+          <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginTop:"10px" }}>Monthly subscription · Renews every month</div>
         </div>
 
         {/* Feature list */}

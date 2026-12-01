@@ -174,7 +174,7 @@ export default function Landing() {
           <div style={{ flex:"1 1 340px", border:"1px solid var(--line)", background:"var(--panel2)", borderRadius:"22px", padding:"28px 26px" }}>
             <h3 className="hd" style={{ fontSize:"25px", color:"var(--gold)" }}>Pro</h3>
             <ul style={{ margin:"16px 0 0", padding:0, listStyle:"none", display:"flex", flexDirection:"column", gap:"10px", fontSize:"14.5px", color:"var(--dim)" }}>
-              <li>No ads</li><li>No daily question limit</li><li>One-time payment, no subscription</li>
+              <li>No ads</li><li>No daily question limit</li><li>Monthly subscription: ₹99 in India, $2.99 elsewhere</li>
             </ul>
           </div>
         </div>

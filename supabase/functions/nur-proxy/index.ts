@@ -170,7 +170,7 @@ const FA_QS: FAQEntry[] = [
     question: "is nur free or paid",
     aliases: ["what is nur pro", "how much does pro cost", "what do i get with pro", "is nur completely free"],
     keywords: ["free", "pro", "cost", "price", "paid", "subscription", "limit"],
-    answer: "NŪR is free to use with a daily limit of 15 AI reflection messages. NŪR Pro is available as a single one-time payment ($2.99 globally / ₹299 in India) for lifetime unlimited AI reflections and an ad-free experience. There are no recurring subscriptions."
+    answer: "NŪR is free to use with a daily limit of 15 AI reflection messages. NŪR Pro is a monthly subscription (₹99 per month in India, $2.99 per month elsewhere) that gives unlimited AI reflections and an ad-free experience. It renews every month until you cancel."
   },
   {
     id: "faq_pricing_unlock_code",
