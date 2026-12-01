@@ -64,7 +64,7 @@ export default function Landing() {
       <header style={{ position:"relative", zIndex:2, borderBottom:"1px solid var(--lineSoft)", background:"var(--head)", backdropFilter:"blur(14px)" }}>
         <div style={{ maxWidth:"1200px", margin:"0 auto", padding:"0 32px", minHeight:"68px", display:"flex", flexWrap:"wrap", alignItems:"center", justifyContent:"space-between", gap:"12px 24px" }}>
           <nav aria-label="Sections" style={{ display:"flex", flexWrap:"wrap", alignItems:"center", gap:"4px 28px", fontSize:"14px", fontWeight:600 }}>
-            {[["#ask","Ask"],["#how","How it works"],["#tools","Tools"],["#plans","Free & Pro"]].map(([h,l]) => (
+            {[["#ask","Ask"],["#how","How it works"],["#tools","Tools"],["#plans","Pricing"]].map(([h,l]) => (
               <a key={h} className="lk" href={h} style={{ color:"var(--dim)", textDecoration:"none" }}>{l}</a>
             ))}
           </nav>
@@ -162,19 +162,36 @@ export default function Landing() {
         </div>
       </Section>
 
-      {/* FREE VS PRO */}
-      <Section id="plans" title="Free to use, Pro if you like">
-        <div style={{ margin:"36px auto 0", maxWidth:"820px", display:"flex", flexWrap:"wrap", gap:"20px" }}>
+      {/* PRICING */}
+      <Section id="plans" title="Pricing">
+        <p style={{ margin:"10px auto 0", maxWidth:"560px", textAlign:"center", fontSize:"15.5px", lineHeight:1.6, color:"var(--dim)" }}>Free to use, Pro if you like. Pro is a monthly subscription.</p>
+        <div style={{ margin:"32px auto 0", maxWidth:"820px", display:"flex", flexWrap:"wrap", gap:"20px" }}>
           <div style={{ flex:"1 1 340px", border:"1px solid var(--lineSoft)", background:"var(--panel)", borderRadius:"22px", padding:"28px 26px" }}>
             <h3 className="hd" style={{ fontSize:"25px" }}>Free</h3>
-            <ul style={{ margin:"16px 0 0", padding:0, listStyle:"none", display:"flex", flexDirection:"column", gap:"10px", fontSize:"14.5px", color:"var(--dim)" }}>
+            <div style={{ marginTop:"14px", display:"flex", alignItems:"baseline", gap:"8px" }}>
+              <span className="hd" style={{ fontSize:"34px", color:"var(--text)" }}>₹0</span>
+              <span style={{ fontSize:"14px", color:"var(--faint)" }}>/ $0</span>
+            </div>
+            <ul style={{ margin:"18px 0 0", padding:0, listStyle:"none", display:"flex", flexDirection:"column", gap:"10px", fontSize:"14.5px", color:"var(--dim)" }}>
               <li>All features included</li><li>15 AI questions per day</li><li>Supported by a small ad</li>
             </ul>
           </div>
           <div style={{ flex:"1 1 340px", border:"1px solid var(--line)", background:"var(--panel2)", borderRadius:"22px", padding:"28px 26px" }}>
             <h3 className="hd" style={{ fontSize:"25px", color:"var(--gold)" }}>Pro</h3>
+            <div style={{ marginTop:"14px", borderTop:"1px solid var(--lineSoft)" }}>
+              {[["India","₹99"],["International","$2.99"]].map(([label, amt]) => (
+                <div key={label} style={{ display:"flex", alignItems:"baseline", justifyContent:"space-between", gap:"12px", padding:"12px 0", borderBottom:"1px solid var(--lineSoft)" }}>
+                  <span style={{ fontSize:"14.5px", fontWeight:600, color:"var(--dim)" }}>{label}</span>
+                  <span style={{ display:"flex", alignItems:"baseline", gap:"6px" }}>
+                    <span className="hd" style={{ fontSize:"30px", color:"var(--gold)" }}>{amt}</span>
+                    <span style={{ fontSize:"14px", color:"var(--faint)" }}>/ month</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p style={{ margin:"12px 0 0", fontSize:"12.5px", lineHeight:1.6, color:"var(--faint)" }}>Billed monthly. Renews every month until cancelled.</p>
             <ul style={{ margin:"16px 0 0", padding:0, listStyle:"none", display:"flex", flexDirection:"column", gap:"10px", fontSize:"14.5px", color:"var(--dim)" }}>
-              <li>No ads</li><li>No daily question limit</li><li>One-time payment, no subscription</li>
+              <li>No ads</li><li>No daily question limit</li><li>Everything in Free</li>
             </ul>
           </div>
         </div>

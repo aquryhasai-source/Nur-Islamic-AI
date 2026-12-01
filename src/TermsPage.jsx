@@ -96,8 +96,8 @@ export default function TermsPage({ onBack, onOpenSidebar, lightMode, textSize =
         </Section>
 
         <Section title="Pro Subscription">
-          <P>Pro is a <Bold>lifetime, one-time purchase</Bold> that removes ads and unlocks unlimited daily AI messages for normal personal use. "Lifetime" refers to the lifetime of the NŪR product.</P>
-          <P>· Pro pricing: ₹299 (India) or $2.99 (international)</P>
+          <P>Pro is a <Bold>monthly subscription</Bold> that removes ads and unlocks unlimited daily AI messages for normal personal use. It renews automatically every month until you cancel.</P>
+          <P>· Pro pricing: ₹99 per month (India) or $2.99 per month (international)</P>
           <P>· Payments are processed by Razorpay (India) or LemonSqueezy (international)</P>
           <P>· Your unlock code is emailed to the address used at checkout. It is personal, may not be shared or resold, and can be active on up to 3 devices at once</P>
           <P>· If a payment is refunded, the licence for that payment is cancelled automatically</P>

@@ -80,7 +80,7 @@ function codeEmailHtml(code: string, name: string): string {
     </div>
     <div style="padding:32px;">
       <p style="color:rgba(255,255,255,0.7);font-size:15px;margin:0 0 8px;">As-salamu alaykum${n},</p>
-      <p style="color:rgba(255,255,255,0.6);font-size:14px;line-height:1.7;margin:0 0 28px;">Jazakallahu Khairan for supporting NŪR! Your lifetime access unlock code is ready.</p>
+      <p style="color:rgba(255,255,255,0.6);font-size:14px;line-height:1.7;margin:0 0 28px;">Jazakallahu Khairan for supporting NŪR! Your Pro unlock code is ready.</p>
       <div style="background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.3);border-radius:14px;padding:24px;text-align:center;margin-bottom:28px;">
         <div style="color:rgba(201,168,76,0.5);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:12px;">Your Unlock Code</div>
         <div style="color:#c9a84c;font-size:26px;font-weight:700;letter-spacing:4px;font-family:monospace;">${esc(code)}</div>
@@ -90,7 +90,7 @@ function codeEmailHtml(code: string, name: string): string {
         <ol style="color:rgba(255,255,255,0.6);font-size:13px;line-height:2;margin:0;padding-left:18px;">
           <li>Open the NŪR app</li><li>Tap the ☰ menu (top left)</li>
           <li>Find <strong style="color:#c9a84c">Unlock Pro</strong> and paste your code</li>
-          <li>Tap <strong style="color:#c9a84c">Activate Lifetime Access</strong></li>
+          <li>Tap <strong style="color:#c9a84c">Activate Pro Access</strong></li>
         </ol>
       </div>
       <p style="color:rgba(255,255,255,0.3);font-size:12px;line-height:1.7;text-align:center;margin:0;">Keep this email safe — you'll need this code if you reinstall the app. Your code works on up to 3 devices.</p>
