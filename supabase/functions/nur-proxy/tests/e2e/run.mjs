@@ -6,7 +6,9 @@ globalThis.Deno = { env: { get: k => ENV[k] }, serve: h => { handler = h; } };
 
 let scenario;
 const logs = [];
+const events = [];
 const groqCalls = [];
+const outbound = [];
 
 function chain(result) {
   const p = new Proxy(function () {}, {
@@ -23,6 +25,12 @@ globalThis.__sb = () => ({
     switch (name) {
       case "search_quran_ayahs_hybrid_v2": return { data: scenario.quranRows, error: null };
       case "search_quran_ayahs": return { data: [], error: null };
+      case "search_islamic_texts_lexical": {
+        if (scenario.searchFail) return { data: null, error: { message: "boom" } };
+        const rows = (scenario.texts || []).filter(t => (!args.source_filter || t.source_type === args.source_filter) && (!scenario.lexicalIds || scenario.lexicalIds.includes(t.id)));
+        return { data: rows.map(t => ({ id: t.id, score: 1, match_kind: "text" })), error: null };
+      }
+      case "get_islamic_texts_by_ids": return { data: (scenario.texts || []).filter(t => args.p_ids.includes(t.id)), error: null };
       case "hit_rate_limit": return { data: true, error: null };
       case "consume_quota": return { data: [{ allowed: true, used: 1 }], error: null };
       case "consume_quotas": return { data: [{ allowed: true }], error: null };
@@ -33,6 +41,7 @@ globalThis.__sb = () => ({
   },
   from: (table) => {
     if (table === "ai_response_log") return { insert: async (row) => { logs.push(row); return { error: null }; } };
+    if (table === "events") return { insert: async (row) => { events.push(row); return { error: null }; } };
     if (table === "licenses") return chain({ data: null, error: null });
     return chain({ data: [], error: null });
   },
@@ -46,6 +55,19 @@ globalThis.fetch = async (url, init) => {
     const t = scenario.hadith[`${m[1]}:${m[2]}`];
     return t ? new Response(JSON.stringify({ text: t }), { status: 200 }) : new Response("nf", { status: 404 });
   }
+  if (url.includes("generativelanguage.googleapis.com")) {
+    outbound.push({ kind: "embed", url, init });
+    if (scenario.embedFail) return new Response("quota", { status: 429 });
+    return new Response(JSON.stringify({ embedding: { values: Array.from({ length: 768 }, (_, i) => (i % 7) + 1) } }), { status: 200 });
+  }
+  if (url.includes("qdrant.example.io")) {
+    outbound.push({ kind: "qdrant", url, init });
+    if (scenario.qdrantFail) return new Response("down", { status: 503 });
+    const body = JSON.parse(init.body);
+    const st = body.filter?.must?.find(m => m.key === "source_type")?.match?.value;
+    const pts = (scenario.qdrantHits || []).filter(h => !st || h.source_type === st).map(h => ({ id: h.id, score: h.score }));
+    return new Response(JSON.stringify({ result: { points: pts } }), { status: 200 });
+  }
   if (url.includes("api.groq.com")) {
     const body = JSON.parse(init.body);
     const sys = body.messages[0].content;
@@ -53,7 +75,7 @@ globalThis.fetch = async (url, init) => {
     groqCalls.push({ kind, model: body.model, sys, body });
     const out = scenario[kind](sys, body);
     if (out === "__500__") return new Response("boom", { status: 500 });
-    return new Response(JSON.stringify({ choices: [{ message: { content: out } }] }), { status: 200 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: out } }], usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } }), { status: 200 });
   }
   return realFetch(url, init);
 };
@@ -61,7 +83,7 @@ globalThis.fetch = async (url, init) => {
 await import("./bundle.mjs");
 
 async function ask(question, extra = {}) {
-  logs.length = 0; groqCalls.length = 0;
+  logs.length = 0; groqCalls.length = 0; events.length = 0; outbound.length = 0;
   const req = new Request("https://x/functions/v1/nur-proxy", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ device_id: "device_test_12345", messages: [{ role: "user", content: question }], ...extra }),
@@ -81,12 +103,17 @@ const hadith = {
   "bukhari:5482": "Whoever keeps a dog other than for hunting or herding loses a qirat of his reward every day.",
 };
 
+const textsFrom = (qr, hd) => [
+  ...qr.map((r, i) => ({ id: 100 + i, source_type: "quran", collection: "quran", ref: `${r.surah_number}:${r.ayah_number}`, ref_label: `Quran ${r.surah_number}:${r.ayah_number}`, surah_number: r.surah_number, ayah_number: r.ayah_number, surah_name: r.surah_name_english, grade: null, text_ar: r.arabic_text, text_en: r.translation_en })),
+  ...Object.entries(hd).map(([k, t], i) => { const [c, n] = k.split(":"); return { id: 200 + i, source_type: "hadith", collection: c, ref: n, ref_label: `${c} ${n}`, grade: "Sahih", text_ar: "ar", text_en: t }; }),
+];
+
 let pass = 0, fail = 0;
 const ok = (name, fn) => { try { fn(); pass++; console.log("  PASS", name); } catch (e) { fail++; console.log("  FAIL", name, "\n      ", e.message.split("\n")[0]); } };
 
 // ───────── Scenario A: the dog question ─────────
 scenario = {
-  quranRows, hadith,
+  quranRows, hadith, texts: textsFrom(quranRows, hadith),
   grader: (sys) => {
     // a correct judge keeps only the three dog hadith and rejects orphans/guardian verses
     return '```json\n{"relevant": ["H1","H2","H3"]}\n```';
@@ -152,11 +179,94 @@ ok("generator still receives the full user message", () => assert.match(JSON.str
 
 // ───────── Scenario H: light question writes a log row with the new columns ─────────
 console.log("H. light question logging");
-scenario = { quranRows: [], hadith: {}, grader: () => '{"relevant": []}', verifier: () => "[]",
+scenario = { quranRows: [], hadith: {}, texts: [], grader: () => '{"relevant": []}', verifier: () => "[]",
   gen: () => "Zakat is the obligatory annual almsgiving that purifies wealth and supports those in need, and it is one of the five pillars of Islam. Allahu A'lam." };
 const H = await ask("What is zakat?");
 ok("200 and plain answer", () => { assert.equal(H.status, 200); assert.match(H.json.reply, /Zakat is the obligatory/); });
 ok("log row has v4 + new columns", () => { assert.equal(logs.length, 1, "logs=" + logs.length); assert.equal(logs[0].rag_version, "v4"); assert.equal(logs[0].validation_version, "v3"); assert.equal(logs[0].abstained, false); assert.ok("verification_results" in logs[0]); assert.ok("school_context" in logs[0]); });
+
+
+// ───────── Scenario I: hybrid search (Qdrant + Gemini configured) ─────────
+console.log("I. hybrid search");
+Object.assign(ENV, { QDRANT_URL: "https://qdrant.example.io:6333///", QDRANT_API_KEY: "qk", GEMINI_API_KEY: "gk" });
+const semanticOnly = { id: 300, source_type: "hadith", collection: "muslim", ref: "1571", ref_label: "Sahih Muslim 1571", grade: "Sahih", text_ar: "ar", text_en: "The Prophet ordered the killing of dogs, then exempted the hunting dog and the livestock dog." };
+const baseTexts = textsFrom(quranRows, hadith);
+scenario = { quranRows, hadith, texts: [...baseTexts, semanticOnly], lexicalIds: baseTexts.map(t => t.id),
+  qdrantHits: [{ id: 300, source_type: "hadith", score: 0.93 }, { id: 100, source_type: "quran", score: 0.5 }],
+  grader: () => '{"relevant": []}', verifier: () => "[]", gen: () => "Allahu A'lam." };
+const I = await ask("Can I have a guardian dog");
+const embeds = outbound.filter(o => o.kind === "embed");
+const qd = outbound.filter(o => o.kind === "qdrant");
+const retr = () => events.find(e => e.event === "ai_request")?.properties?.retrieval;
+ok("200", () => assert.equal(I.status, 200));
+ok("query embeddings use the user's own wording and the RETRIEVAL_QUERY task", () => {
+  assert.equal(embeds.length, 2);
+  for (const e of embeds) { const b = JSON.parse(e.init.body); assert.equal(b.taskType, "RETRIEVAL_QUERY"); assert.equal(b.outputDimensionality, 768); assert.equal(b.content.parts[0].text, "Can I have a guardian dog"); }
+});
+ok("Qdrant URL is normalised (no double slash) and searches each source type", () => {
+  assert.equal(qd.length, 2);
+  for (const q of qd) assert.equal(q.url, "https://qdrant.example.io:6333/collections/islamic_texts/points/query");
+  const types = qd.map(q => JSON.parse(q.init.body).filter.must.find(m => m.key === "source_type").match.value).sort();
+  assert.deepEqual(types, ["hadith", "quran"]);
+});
+ok("a semantic-only hit reaches the grader", () => assert.match(groqCalls.find(c => c.kind === "grader").sys, /Sahih Muslim #1571/));
+ok("retrieval is recorded as hybrid for both sides", () => { assert.equal(retr().hadith.mode, "hybrid"); assert.equal(retr().quran.mode, "hybrid"); assert.deepEqual(retr().legacyFallback, []); });
+
+// ───────── Scenario J: app-incompatible and non-authentic hadith never become evidence ─────────
+console.log("J. filtering");
+const bad = [
+  { id: 400, source_type: "hadith", collection: "malik", ref: "12", ref_label: "Muwatta Malik 12", grade: "Sahih", text_ar: "ar", text_en: "Muwatta narration about dogs." },
+  { id: 401, source_type: "hadith", collection: "bukhari", ref: "5480.2", ref_label: "Sahih al-Bukhari 5480.2", grade: "Sahih", text_ar: "ar", text_en: "Sub-numbered narration about dogs." },
+  { id: 402, source_type: "hadith", collection: "bukhari", ref: "9999", ref_label: "Sahih al-Bukhari 9999", grade: "Daif", text_ar: "ar", text_en: "Weak narration about dogs." },
+];
+scenario = { quranRows: [], hadith, texts: [...textsFrom([], hadith), ...bad], qdrantHits: [],
+  grader: () => '{"relevant": []}', verifier: () => "[]", gen: () => "Allahu A'lam." };
+await ask("Can I have a guardian dog");
+ok("grader sees only openable, authentic hadith", () => {
+  const sys = groqCalls.find(c => c.kind === "grader").sys;
+  assert.match(sys, /Sahih Bukhari #5480/);
+  assert.ok(!/Muwatta|Sub-numbered|Weak narration/.test(sys), sys);
+});
+ok("drops are counted in the retrieval record", () => { assert.equal(retr().hadith.dropped.unsupported_collection, 1); assert.equal(retr().hadith.dropped.unsupported_ref, 1); });
+
+// ───────── Scenario K: Qdrant down / Gemini rate-limited → keyword-only, still answers ─────────
+console.log("K. degraded semantic side");
+scenario = { quranRows, hadith, texts: textsFrom(quranRows, hadith), qdrantFail: true,
+  grader: () => '{"relevant": []}', verifier: () => "[]", gen: () => "Allahu A'lam." };
+const K1 = await ask("Can I have a guardian dog");
+ok("Qdrant 503: answer still produced, marked degraded, keyword results used", () => {
+  assert.equal(K1.status, 200); assert.equal(retr().hadith.degraded, true); assert.equal(retr().hadith.mode, "lexical_only");
+  assert.match(groqCalls.find(c => c.kind === "grader").sys, /Sahih Bukhari #5480/);
+  assert.deepEqual(retr().legacyFallback, []);
+});
+scenario = { ...scenario, qdrantFail: false, embedFail: true };
+const K2 = await ask("Can I have a guardian dog");
+ok("Gemini 429: answer still produced, marked degraded", () => { assert.equal(K2.status, 200); assert.equal(retr().hadith.degraded, true); assert.ok(retr().hadith.vectorError); });
+
+// ───────── Scenario L: search backends fail entirely → legacy retrieval (no new outage mode) ─────────
+console.log("L. legacy fallback");
+delete ENV.QDRANT_URL; delete ENV.QDRANT_API_KEY; delete ENV.GEMINI_API_KEY;
+scenario = { quranRows, hadith, texts: [], searchFail: true,
+  grader: () => '{"relevant": []}', verifier: () => "[]", gen: () => "Allahu A'lam." };
+const L = await ask("Can I have a guardian dog");
+ok("falls back per side and still retrieves", () => {
+  assert.equal(L.status, 200); assert.deepEqual(retr().legacyFallback, ["quran", "hadith"]);
+  const sys = groqCalls.find(c => c.kind === "grader").sys;
+  assert.match(sys, /Sahih Bukhari #5480/); assert.match(sys, /Quran 18:22/);
+});
+
+// ───────── Scenario M: token usage is recorded per request (counts only) ─────────
+console.log("M. token usage");
+scenario = { quranRows, hadith, texts: textsFrom(quranRows, hadith),
+  grader: () => '{"relevant": []}', verifier: () => "[]", gen: () => "Allahu A'lam." };
+await ask("Can I have a guardian dog");
+ok("ai_request event carries per-role token totals that add up", () => {
+  const tk = events.find(e => e.event === "ai_request")?.properties?.tokens;
+  assert.ok(tk, "no tokens"); assert.ok(tk.calls >= 2);
+  assert.equal(tk.prompt, tk.calls * 100); assert.equal(tk.completion, tk.calls * 50); assert.equal(tk.total, tk.calls * 150);
+  assert.ok(tk.by_role.generate && tk.by_role.grade); assert.equal(tk.missing_usage, 0);
+  assert.ok(!JSON.stringify(tk).includes("guardian"));
+});
 
 // ───────── Scenario G: valid school evidence is honored ─────────
 console.log("G. (skipped — fiqh_rulings table is empty in prod; covered by unit tests)");

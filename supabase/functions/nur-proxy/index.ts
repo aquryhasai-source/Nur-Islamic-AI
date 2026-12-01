@@ -6,6 +6,11 @@ import {
   parseVerifierOutput, extractClaimsCore, finalizeAnswer,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
+import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
+import { qdrantConfigFromEnv, createQdrantClient } from "./qdrant.ts";
+import { embeddingProviderFromEnv } from "./embeddings.ts";
+import { HADITH_COLLECTION_LABELS, mapQuranResults, mapHadithResults } from "./evidenceMap.ts";
+import { UsageTracker } from "./usage.ts";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CONFIGURATION
@@ -79,6 +84,26 @@ interface EvidenceBundle {
   hadith: HadithRecord[];
   scholarly: ScholarlyRuling[];
   entities: EntityRecord[];
+  retrieval?: RetrievalInfo; // how the Quran/Hadith evidence was found (logging only; never shown to users)
+}
+
+// Per-side summary of one hybrid search. Contains no question text.
+interface SideInfo {
+  mode: string;            // hybrid | lexical_only | vector_only
+  degraded: boolean;       // semantic side was expected but unavailable
+  vector: number;          // candidates from Qdrant
+  lexical: number;         // candidates from Postgres keyword search
+  kept: number;            // after hydration + app-compatibility filtering
+  vectorMs?: number;
+  lexicalMs?: number;
+  vectorSkipped?: string;  // "unconfigured" | "circuit_open"
+  vectorError?: string;
+  dropped?: Record<string, number>;
+}
+interface RetrievalInfo {
+  quran?: SideInfo;
+  hadith?: SideInfo;
+  legacyFallback: string[]; // sides that fell back to the pre-hybrid retrieval ("quran", "hadith")
 }
 
 interface QueryAnalysis {
@@ -518,14 +543,7 @@ async function searchQuranFts(supabase: any, query: string): Promise<QuranVerse[
 // HADITH RETRIEVAL: SEMANTIC + TOPIC MAP (Phase 1)
 // ──────────────────────────────────────────────────────────────────────────────
 
-const COLL_LABELS: Record<string, string> = {
-  bukhari:  "Sahih Bukhari",
-  muslim:   "Sahih Muslim",
-  abudawud: "Abu Dawud",
-  tirmidhi: "Tirmidhi",
-  nasai:    "An-Nasai",
-  ibnmajah: "Ibn Majah",
-};
+const COLL_LABELS: Record<string, string> = HADITH_COLLECTION_LABELS;
 
 const TOPIC_MAP: { key: string; kw: string[]; refs: { c: string; n: number }[] }[] = [
   { key:"intention", kw: ["intention","niyyah","niyyat","actions judged","deeds judged"], refs: [{ c:"bukhari",n:1 }] },
@@ -704,21 +722,107 @@ async function detectEntities(supabase: any, query: string): Promise<EntityRecor
 // EVIDENCE BUNDLE ASSEMBLY
 // ──────────────────────────────────────────────────────────────────────────────
 
+// How many passages each side hands to the relevance grader. The hadith side over-fetches because results the
+// app cannot open (Muwatta Malik, sub-numbered refs such as "1132.2") are dropped after hydration.
+const SEARCH_QURAN_K = 8;
+const SEARCH_HADITH_K = 8;
+const SEARCH_HADITH_FETCH = 16;
+
+function sideInfo(outcome: SearchOutcome, kept: number, dropped: Record<string, number>): SideInfo {
+  const d = outcome.diagnostics;
+  return {
+    mode: outcome.mode, degraded: outcome.degraded, vector: d.vectorCount, lexical: d.lexicalCount, kept,
+    vectorMs: d.vectorMs, lexicalMs: d.lexicalMs, vectorSkipped: d.vectorSkipped, vectorError: d.vectorError,
+    dropped: Object.keys(dropped).length ? dropped : undefined,
+  };
+}
+
+// Hybrid retrieval over islamic_texts: Qdrant (semantic) + Postgres keyword search, fused (RRF) and hydrated from
+// Supabase. A side that fails entirely comes back as null so the caller can use the legacy retrieval for it.
+// Qdrant or Gemini being unconfigured, slow or down degrades to keyword-only inside searchService (never throws).
+async function searchEvidence(
+  supabase: any,
+  semanticQuery: string,
+  lexicalQuery: string,
+): Promise<{ quran: QuranVerse[] | null; hadith: HadithRecord[] | null; info: RetrievalInfo }> {
+  const qdrantCfg = qdrantConfigFromEnv((k) => Deno.env.get(k));
+  const embedder = qdrantCfg ? embeddingProviderFromEnv((k) => Deno.env.get(k)) : null;
+  const service = createSearchService({
+    db: createSupabaseDb(supabase),
+    qdrant: qdrantCfg && embedder ? createQdrantClient(qdrantCfg) : null,
+    embedder,
+  });
+  const info: RetrievalInfo = { legacyFallback: [] };
+
+  const [q, h] = await Promise.allSettled([
+    service.search(semanticQuery, { sourceType: "quran", finalK: SEARCH_QURAN_K, lexicalQuery }),
+    service.search(semanticQuery, { sourceType: "hadith", finalK: SEARCH_HADITH_FETCH, lexicalQuery }),
+  ]);
+
+  let quran: QuranVerse[] | null = null;
+  if (q.status === "fulfilled") {
+    const m = mapQuranResults(q.value.results, SEARCH_QURAN_K);
+    quran = m.items;
+    info.quran = sideInfo(q.value, m.items.length, m.dropped);
+  } else {
+    console.error("[Search] quran search failed:", String(q.reason?.message ?? q.reason).slice(0, 200));
+  }
+
+  let hadith: HadithRecord[] | null = null;
+  if (h.status === "fulfilled") {
+    const m = mapHadithResults(h.value.results, SEARCH_HADITH_K);
+    hadith = m.items;
+    info.hadith = sideInfo(h.value, m.items.length, m.dropped);
+  } else {
+    console.error("[Search] hadith search failed:", String(h.reason?.message ?? h.reason).slice(0, 200));
+  }
+  return { quran, hadith, info };
+}
+
+function formatSide(s?: SideInfo): string {
+  if (!s) return "none";
+  const parts = [`mode=${s.mode}`, `deg=${s.degraded}`, `v=${s.vector}`, `l=${s.lexical}`, `kept=${s.kept}`, `ms=${s.vectorMs ?? "-"}/${s.lexicalMs ?? "-"}`];
+  if (s.vectorSkipped) parts.push(`skipped=${s.vectorSkipped}`);
+  if (s.vectorError) parts.push(`err=${s.vectorError}`);
+  if (s.dropped) parts.push(`dropped=${JSON.stringify(s.dropped)}`);
+  return parts.join(",");
+}
+
 async function assembleEvidence(
   supabase: any,
   query: string,
   analysis: QueryAnalysis,
+  semanticQuery: string = query,
 ): Promise<EvidenceBundle> {
-  const [quran, { records: hadiths }, entities, scholarly] = await Promise.all([
-    searchQuranLexical(supabase, query).catch(e => {
-      console.error("[Quran] lexical RPC failed, using FTS fallback:", e);
-      return searchQuranFts(supabase, query);
+  // `query` is the synonym-expanded text (good for keyword matching); `semanticQuery` is the user's own wording
+  // (better for the embedding model). The legacy paths below keep using the expanded text exactly as before.
+  const [searched, entities, scholarly] = await Promise.all([
+    searchEvidence(supabase, semanticQuery, query).catch((e) => {
+      console.error("[Search] unexpected failure, using legacy retrieval:", String(e?.message ?? e).slice(0, 200));
+      return null;
     }),
-    retrieveHadiths(query),
     detectEntities(supabase, query),
     retrieveScholarlyRulings(supabase, analysis),
   ]);
-  return { quran, hadith: hadiths, scholarly, entities };
+
+  const retrieval: RetrievalInfo = searched?.info ?? { legacyFallback: [] };
+  let quran = searched?.quran ?? null;
+  let hadiths = searched?.hadith ?? null;
+
+  if (!quran) {
+    retrieval.legacyFallback.push("quran");
+    quran = await searchQuranLexical(supabase, query).catch((e) => {
+      console.error("[Quran] lexical RPC failed, using FTS fallback:", e);
+      return searchQuranFts(supabase, query);
+    });
+  }
+  if (!hadiths) {
+    retrieval.legacyFallback.push("hadith");
+    hadiths = (await retrieveHadiths(query)).records;
+  }
+
+  console.log(`[RAG] search quran(${formatSide(retrieval.quran)}) hadith(${formatSide(retrieval.hadith)}) legacy=${retrieval.legacyFallback.join("+") || "none"}`);
+  return { quran, hadith: hadiths, scholarly, entities, retrieval };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -854,7 +958,7 @@ RESPONSE STYLE:
 
 async function callGroqOnce(
   model: string, systemPrompt: string, messages: { role: string; content: string }[],
-  opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean } = {},
+  opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean; track?: UsageTracker; role?: string } = {},
 ): Promise<
   { ok: true; reply: string } | { ok: false; rateLimited: true; retryAfter: number } | { ok: false; rateLimited: false; error: string }
 > {
@@ -876,26 +980,28 @@ async function callGroqOnce(
     return { ok: false, rateLimited: false, error: `Groq error ${res.status}: ${err.slice(0, 200)}` };
   }
   const json = await res.json();
+  opts.track?.add(opts.role ?? "call", model, json?.usage);
   return { ok: true, reply: (json.choices?.[0]?.message?.content ?? "").trim() };
 }
 
-async function generateReply(level: "light" | "complex", systemPrompt: string, messages: { role: string; content: string }[]): Promise<
+async function generateReply(level: "light" | "complex", systemPrompt: string, messages: { role: string; content: string }[], track?: UsageTracker): Promise<
   { reply: string; modelUsed: string } | { rateLimited: true; retryAfter: number } | { error: string }
 > {
   const primaryModel = level === "light" ? MODEL_LIGHT : MODEL_COMPLEX;
+  const trk = { track, role: "generate" };
 
-  let result = await callGroqOnce(primaryModel, systemPrompt, messages);
+  let result = await callGroqOnce(primaryModel, systemPrompt, messages, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
   if (result.ok) return { reply: result.reply, modelUsed: primaryModel };
 
   console.error(`[nur-proxy] ${primaryModel} failed: ${(result as any).error}. Retrying once.`);
-  result = await callGroqOnce(primaryModel, systemPrompt, messages);
+  result = await callGroqOnce(primaryModel, systemPrompt, messages, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
   if (result.ok) return { reply: result.reply, modelUsed: primaryModel };
 
   if (level === "light") {
     console.error(`[nur-proxy] ${MODEL_LIGHT} failed twice, falling back to ${MODEL_COMPLEX}.`);
-    const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, messages);
+    const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, messages, trk);
     if ("rateLimited" in fallback && fallback.rateLimited) return fallback;
     if (fallback.ok) return { reply: fallback.reply, modelUsed: MODEL_COMPLEX };
     return { error: (fallback as any).error };
@@ -910,7 +1016,7 @@ async function generateReply(level: "light" | "complex", systemPrompt: string, m
 // The grader is the main safety layer: retrieved passages are only shown to the generator if a
 // judge model confirms they directly address the question. Any failure → NO sources (fail closed),
 // so an outage degrades to "no citations", never to wrong citations.
-async function gradeEvidence(question: string, evidence: EvidenceBundle): Promise<{ evidence: EvidenceBundle; status: "ok" | "skipped" | "failed"; kept: number; candidates: number }> {
+async function gradeEvidence(question: string, evidence: EvidenceBundle, track?: UsageTracker): Promise<{ evidence: EvidenceBundle; status: "ok" | "skipped" | "failed"; kept: number; candidates: number }> {
   const cands = buildGraderCandidates(evidence);
   if (cands.length === 0) return { evidence, status: "skipped", kept: 0, candidates: 0 };
   const valid = new Set(cands.map(c => c.id));
@@ -918,7 +1024,7 @@ async function gradeEvidence(question: string, evidence: EvidenceBundle): Promis
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await callGroqOnce(MODEL_GRADE, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true });
+      const r = await callGroqOnce(MODEL_GRADE, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true, track, role: "grade" });
       if (!r.ok) {
         if (r.rateLimited) {
           // Short Groq rate-limit waits are worth riding out once; longer ones fail closed (no sources).
@@ -944,7 +1050,7 @@ async function gradeEvidence(question: string, evidence: EvidenceBundle): Promis
   return { evidence: { ...evidence, quran: [], hadith: [], scholarly: [] }, status: "failed", kept: 0, candidates: cands.length };
 }
 
-async function verifyClaimsLLM(claims: ClaimLike[], evidence: EvidenceBundle): Promise<Map<number, Verdict> | null> {
+async function verifyClaimsLLM(claims: ClaimLike[], evidence: EvidenceBundle, track?: UsageTracker): Promise<Map<number, Verdict> | null> {
   const index = buildCitationIndex(evidence);
   const textById = new Map<string, string>();
   for (const v of evidence.quran) textById.set(v.sourceId, v.translationEn);
@@ -973,7 +1079,7 @@ Respond with ONLY this JSON: [{"claimIndex": 1, "status": "supported", "explanat
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await callGroqOnce(MODEL_VERIFY, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true });
+      const r = await callGroqOnce(MODEL_VERIFY, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true, track, role: "verify" });
       if (!r.ok) {
         console.error(r.rateLimited ? `[Verify] rate limited (retry_after=${r.retryAfter}s)` : `[Verify] call failed: ${r.error}`);
         if (r.rateLimited) break;
@@ -1385,14 +1491,15 @@ Deno.serve(async (req: Request) => {
     console.log(`[RAG] expanded query: ${ragQuery.slice(0, 120)}...`);
 
     // Retrieval → relevance grading (fail closed)
-    const retrieved = await assembleEvidence(supabase, ragQuery, analysis);
-    const graded = await gradeEvidence(cleanQuestion, retrieved);
+    const tokenUse = new UsageTracker();
+    const retrieved = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion);
+    const graded = await gradeEvidence(cleanQuestion, retrieved, tokenUse);
     const evidence = graded.evidence;
     console.log(`[RAG] retrieved quran=${retrieved.quran.length} hadith=${retrieved.hadith.length} scholarly=${retrieved.scholarly.length} | grader=${graded.status} kept=${graded.kept}/${graded.candidates} | final quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
 
     // Generation
     const systemPrompt = buildSystemPrompt(evidence, analysis, userSchoolPref);
-    const genResult = await generateReply(routeLevel, systemPrompt, msgs);
+    const genResult = await generateReply(routeLevel, systemPrompt, msgs, tokenUse);
 
     if ("rateLimited" in genResult) {
       await refund();
@@ -1412,7 +1519,7 @@ Deno.serve(async (req: Request) => {
     let verdicts: Map<number, Verdict> | null = null;
     let verification: "ok" | "unavailable" | "skipped" = "skipped";
     if (claims.length > 0) {
-      verdicts = await verifyClaimsLLM(claims, evidence);
+      verdicts = await verifyClaimsLLM(claims, evidence, tokenUse);
       verification = verdicts ? "ok" : "unavailable";
     }
 
@@ -1461,11 +1568,14 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const tokens = tokenUse.summary();
+    console.log(`[TOKENS] calls=${tokens.calls} prompt=${tokens.prompt} completion=${tokens.completion} total=${tokens.total} missing=${tokens.missing_usage}`);
     await logMetric(supabase, device_id, usageDate, "ai_request", {
-      model: modelUsed, generation_type: routeLevel,
+      model: modelUsed, generation_type: routeLevel, tokens,
       classification_confidence: analysis.confidence, citation_issues: hadCitationIssues,
       safe_to_log: isSafeToLog, topic_keys: topicKeys,
       grader: graded.status, grader_kept: graded.kept, grader_candidates: graded.candidates,
+      retrieval: retrieved.retrieval,
       verification, claims: claims.length, removed_sentences: final.removedSentences,
       school_sentences_removed: final.schoolSentencesRemoved,
       abstained: final.abstained,

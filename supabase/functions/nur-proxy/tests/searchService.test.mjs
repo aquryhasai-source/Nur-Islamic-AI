@@ -361,3 +361,21 @@ test("embeddingProviderFromEnv picks by env; null when nothing configured", () =
 test("TimeoutError is exported and named", () => {
   assert.equal(new TimeoutError(10).name, "TimeoutError");
 });
+
+test("lexicalQuery: the keyword side gets the override, the embedding side keeps the user's own wording", async () => {
+  const db = fakeDb({ lexical: lex(1) });
+  const seen = [];
+  const spy = { name: "spy", dims: 768, async embed(texts, task) { seen.push({ texts, task }); return texts.map(() => new Array(768).fill(0.1)); } };
+  const svc = createSearchService({ db, qdrant: qdrantReturning([2]), embedder: spy, log: quiet(), breaker: new CircuitBreaker() });
+  await svc.search("  Can I have   a guardian dog ", { lexicalQuery: "can have guardian dog guard watchman kalb" });
+  assert.equal(db.calls.lexical[0].q, "can have guardian dog guard watchman kalb");
+  assert.deepEqual(seen[0].texts, ["Can I have a guardian dog"]);
+  assert.equal(seen[0].task, "query");
+});
+
+test("lexicalQuery: blank override falls back to the query", async () => {
+  const db = fakeDb({ lexical: lex(1) });
+  const svc = createSearchService({ db, qdrant: null, embedder: null, log: quiet(), breaker: new CircuitBreaker() });
+  await svc.search("bukhari 1", { lexicalQuery: "   " });
+  assert.equal(db.calls.lexical[0].q, "bukhari 1");
+});
