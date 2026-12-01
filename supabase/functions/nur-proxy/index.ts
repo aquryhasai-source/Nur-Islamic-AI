@@ -1402,13 +1402,28 @@ Deno.serve(async (req: Request) => {
       return reply({ error: "You're sending messages too quickly. Please wait a moment.", rate_limited: true, retry_after: 30 }, 429);
     }
 
-    // Pro status
+    // Pro status & Subscription expiry
     const quotaIdentity = authenticatedAs ? authenticatedAs.sub : device_id;
     let isUnlocked = false;
     const licenceIdentity = authenticatedAs ? authenticatedAs.sub : device_id;
     const { data: licenseRow } = await supabase.from("licenses").select("id")
       .contains("used_by", [licenceIdentity]).is("revoked_at", null).limit(1).maybeSingle();
-    isUnlocked = !!licenseRow;
+
+    if (licenseRow) {
+      // Check if there is an associated subscription and whether it's active / not expired
+      const { data: subRow } = await supabase.from("subscriptions").select("status, current_period_end")
+        .eq("license_id", licenseRow.id).maybeSingle();
+
+      if (subRow) {
+        const now = new Date();
+        const isActive = subRow.status === "active";
+        const notExpired = !subRow.current_period_end || new Date(subRow.current_period_end) > now;
+        isUnlocked = isActive && notExpired;
+      } else {
+        // If no subscription record, it's either an old lifetime license or one-time grant
+        isUnlocked = true;
+      }
+    }
 
     const usageDate = resolveUsageDate(local_date);
     let remaining = 999;
