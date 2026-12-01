@@ -86,7 +86,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <Row label="Network Address (Abuse Protection)" desc="To stop abuse we apply short rate limits per network address. Your address is turned into a scrambled (keyed-hash) code before anything is stored, and those records are deleted automatically after 2 days. As with any website, our servers and hosting providers can see your IP address while handling a request."/>
           <Row label="Anonymous Usage Events" desc="Basic events tied to your Device ID: which pages and tabs you open, whether you installed the app or turned on notifications, your choice on the first-visit notice, whether Pro is active, your light or dark theme, and for AI questions the model that answered and a general topic label such as &quot;patience&quot; (never the text of your question). Deleted automatically after 90 days."/>
           <Row label="Error Reports" desc="If the app hits an error, we receive a short error message (up to 500 characters) with your Device ID and the date, so we can fix bugs. We keep these only for debugging and delete them on request."/>
-          <Row label="Pro Purchase and Licence" desc="If you buy Pro, Razorpay or LemonSqueezy sends us your email address and a payment reference. We store them with your unlock code so we can email you the code, restore Pro if you reinstall, and cancel the licence if the payment is refunded. We also record which devices (up to 3) have activated the code. Your unlock code is saved in your browser to switch Pro on. We never see or store your card details."/>
+          <Row label="Pro Purchase and Licence" desc="If you buy Pro, Razorpay sends us your email address and a payment reference. We store them with your unlock code so we can email you the code, restore Pro if you reinstall, and cancel the licence if the payment is refunded. We also record which devices (up to 3) have activated the code. Your unlock code is saved in your browser to switch Pro on. We never see or store your card details."/>
           <Row label="Feedback" desc="If you send feedback we store your message, its category, your browser type and your Device ID. Your email address is stored only if you choose to give one so we can reply; you can skip it. Feedback is delivered to us by email through Resend." last/>
         </Section>
 
@@ -127,14 +127,14 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <P>· <strong style={{ color:textClr }}>Prayer times, calendar &amp; location</strong> — Aladhan (prayer times and Hijri dates), Open-Meteo (city search) and OpenStreetMap Nominatim (turning coordinates into a place name). Your city or coordinates go to them directly from your browser when you use these features. We do not store them unless you turn on notifications.</P>
           <P>· <strong style={{ color:textClr }}>Quran &amp; Hadith content</strong> — verse text comes from alquran.cloud and Hadith text from a public dataset delivered through jsDelivr. No personal data is included, though like any website they can see your IP address.</P>
           <P>· <strong style={{ color:textClr }}>Push notifications</strong> — if you opt in, your device's push subscription (endpoint and encryption keys), timezone and chosen city are stored on our Supabase backend and used only to send you app notifications such as prayer alerts and the daily Hadith.</P>
-          <P>· <strong style={{ color:textClr }}>Payments</strong> — handled by Razorpay (India) or LemonSqueezy (international). We receive confirmation of payment, your email address and a payment reference. Your card and payment details are never seen or stored by us.</P>
+          <P>· <strong style={{ color:textClr }}>Payments</strong> — handled by Razorpay. We receive confirmation of payment, your email address and a payment reference. Your card and payment details are never seen or stored by us.</P>
           <P last>· <strong style={{ color:textClr }}>Email (Resend)</strong> — delivers your Pro unlock code to you and feedback messages to us.</P>
         </Section>
 
         <Section title="How We Protect Data">
           <P>· Everything travels over HTTPS.</P>
           <P>· Our database cannot be read from your browser. The app can only write anonymous usage events and error reports. Everything else goes through our server, which checks each request, applies rate limits and daily caps, and verifies your device.</P>
-          <P>· Payment notifications are accepted only when they carry a valid signature from Razorpay or LemonSqueezy, and a refund cancels the licence.</P>
+          <P>· Payment notifications are accepted only when they carry a valid signature from Razorpay, and a refund cancels the licence.</P>
           <P>· Secret keys, including our AI key, are kept on the server and never in the app.</P>
           <P>· The saved AI log is write-only: nothing in the app or on our server reads it back to answer questions.</P>
           <P last>No online service is perfectly secure, which is one more reason to keep personal details out of the chat.</P>

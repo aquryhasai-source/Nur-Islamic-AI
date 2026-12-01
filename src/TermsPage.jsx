@@ -98,7 +98,7 @@ export default function TermsPage({ onBack, onOpenSidebar, lightMode, textSize =
         <Section title="Pro Subscription">
           <P>Pro is a <Bold>monthly subscription</Bold> that removes ads and unlocks unlimited daily AI messages for normal personal use. It renews automatically every month until you cancel.</P>
           <P>· Pro pricing: ₹99 per month (India) or $2.99 per month (international)</P>
-          <P>· Payments are processed by Razorpay (India) or LemonSqueezy (international)</P>
+          <P>· Payments are processed by Razorpay</P>
           <P>· Your unlock code is emailed to the address used at checkout. It is personal, may not be shared or resold, and can be active on up to 3 devices at once</P>
           <P>· If a payment is refunded, the licence for that payment is cancelled automatically</P>
           <P last>Refunds are handled on a case-by-case basis. Contact us via the Feedback page if you experience a payment issue.</P>
