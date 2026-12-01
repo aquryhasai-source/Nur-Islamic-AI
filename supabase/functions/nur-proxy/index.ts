@@ -10,6 +10,7 @@ import { createSearchService, createSupabaseDb, type SearchOutcome } from "./sea
 import { qdrantConfigFromEnv, createQdrantClient } from "./qdrant.ts";
 import { embeddingProviderFromEnv } from "./embeddings.ts";
 import { HADITH_COLLECTION_LABELS, mapQuranResults, mapHadithResults } from "./evidenceMap.ts";
+import { UsageTracker } from "./usage.ts";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CONFIGURATION
@@ -957,7 +958,7 @@ RESPONSE STYLE:
 
 async function callGroqOnce(
   model: string, systemPrompt: string, messages: { role: string; content: string }[],
-  opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean } = {},
+  opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean; track?: UsageTracker; role?: string } = {},
 ): Promise<
   { ok: true; reply: string } | { ok: false; rateLimited: true; retryAfter: number } | { ok: false; rateLimited: false; error: string }
 > {
@@ -979,26 +980,28 @@ async function callGroqOnce(
     return { ok: false, rateLimited: false, error: `Groq error ${res.status}: ${err.slice(0, 200)}` };
   }
   const json = await res.json();
+  opts.track?.add(opts.role ?? "call", model, json?.usage);
   return { ok: true, reply: (json.choices?.[0]?.message?.content ?? "").trim() };
 }
 
-async function generateReply(level: "light" | "complex", systemPrompt: string, messages: { role: string; content: string }[]): Promise<
+async function generateReply(level: "light" | "complex", systemPrompt: string, messages: { role: string; content: string }[], track?: UsageTracker): Promise<
   { reply: string; modelUsed: string } | { rateLimited: true; retryAfter: number } | { error: string }
 > {
   const primaryModel = level === "light" ? MODEL_LIGHT : MODEL_COMPLEX;
+  const trk = { track, role: "generate" };
 
-  let result = await callGroqOnce(primaryModel, systemPrompt, messages);
+  let result = await callGroqOnce(primaryModel, systemPrompt, messages, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
   if (result.ok) return { reply: result.reply, modelUsed: primaryModel };
 
   console.error(`[nur-proxy] ${primaryModel} failed: ${(result as any).error}. Retrying once.`);
-  result = await callGroqOnce(primaryModel, systemPrompt, messages);
+  result = await callGroqOnce(primaryModel, systemPrompt, messages, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
   if (result.ok) return { reply: result.reply, modelUsed: primaryModel };
 
   if (level === "light") {
     console.error(`[nur-proxy] ${MODEL_LIGHT} failed twice, falling back to ${MODEL_COMPLEX}.`);
-    const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, messages);
+    const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, messages, trk);
     if ("rateLimited" in fallback && fallback.rateLimited) return fallback;
     if (fallback.ok) return { reply: fallback.reply, modelUsed: MODEL_COMPLEX };
     return { error: (fallback as any).error };
@@ -1013,7 +1016,7 @@ async function generateReply(level: "light" | "complex", systemPrompt: string, m
 // The grader is the main safety layer: retrieved passages are only shown to the generator if a
 // judge model confirms they directly address the question. Any failure → NO sources (fail closed),
 // so an outage degrades to "no citations", never to wrong citations.
-async function gradeEvidence(question: string, evidence: EvidenceBundle): Promise<{ evidence: EvidenceBundle; status: "ok" | "skipped" | "failed"; kept: number; candidates: number }> {
+async function gradeEvidence(question: string, evidence: EvidenceBundle, track?: UsageTracker): Promise<{ evidence: EvidenceBundle; status: "ok" | "skipped" | "failed"; kept: number; candidates: number }> {
   const cands = buildGraderCandidates(evidence);
   if (cands.length === 0) return { evidence, status: "skipped", kept: 0, candidates: 0 };
   const valid = new Set(cands.map(c => c.id));
@@ -1021,7 +1024,7 @@ async function gradeEvidence(question: string, evidence: EvidenceBundle): Promis
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await callGroqOnce(MODEL_GRADE, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true });
+      const r = await callGroqOnce(MODEL_GRADE, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true, track, role: "grade" });
       if (!r.ok) {
         if (r.rateLimited) {
           // Short Groq rate-limit waits are worth riding out once; longer ones fail closed (no sources).
@@ -1047,7 +1050,7 @@ async function gradeEvidence(question: string, evidence: EvidenceBundle): Promis
   return { evidence: { ...evidence, quran: [], hadith: [], scholarly: [] }, status: "failed", kept: 0, candidates: cands.length };
 }
 
-async function verifyClaimsLLM(claims: ClaimLike[], evidence: EvidenceBundle): Promise<Map<number, Verdict> | null> {
+async function verifyClaimsLLM(claims: ClaimLike[], evidence: EvidenceBundle, track?: UsageTracker): Promise<Map<number, Verdict> | null> {
   const index = buildCitationIndex(evidence);
   const textById = new Map<string, string>();
   for (const v of evidence.quran) textById.set(v.sourceId, v.translationEn);
@@ -1076,7 +1079,7 @@ Respond with ONLY this JSON: [{"claimIndex": 1, "status": "supported", "explanat
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await callGroqOnce(MODEL_VERIFY, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true });
+      const r = await callGroqOnce(MODEL_VERIFY, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true, track, role: "verify" });
       if (!r.ok) {
         console.error(r.rateLimited ? `[Verify] rate limited (retry_after=${r.retryAfter}s)` : `[Verify] call failed: ${r.error}`);
         if (r.rateLimited) break;
@@ -1488,14 +1491,15 @@ Deno.serve(async (req: Request) => {
     console.log(`[RAG] expanded query: ${ragQuery.slice(0, 120)}...`);
 
     // Retrieval → relevance grading (fail closed)
+    const tokenUse = new UsageTracker();
     const retrieved = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion);
-    const graded = await gradeEvidence(cleanQuestion, retrieved);
+    const graded = await gradeEvidence(cleanQuestion, retrieved, tokenUse);
     const evidence = graded.evidence;
     console.log(`[RAG] retrieved quran=${retrieved.quran.length} hadith=${retrieved.hadith.length} scholarly=${retrieved.scholarly.length} | grader=${graded.status} kept=${graded.kept}/${graded.candidates} | final quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
 
     // Generation
     const systemPrompt = buildSystemPrompt(evidence, analysis, userSchoolPref);
-    const genResult = await generateReply(routeLevel, systemPrompt, msgs);
+    const genResult = await generateReply(routeLevel, systemPrompt, msgs, tokenUse);
 
     if ("rateLimited" in genResult) {
       await refund();
@@ -1515,7 +1519,7 @@ Deno.serve(async (req: Request) => {
     let verdicts: Map<number, Verdict> | null = null;
     let verification: "ok" | "unavailable" | "skipped" = "skipped";
     if (claims.length > 0) {
-      verdicts = await verifyClaimsLLM(claims, evidence);
+      verdicts = await verifyClaimsLLM(claims, evidence, tokenUse);
       verification = verdicts ? "ok" : "unavailable";
     }
 
@@ -1564,8 +1568,10 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const tokens = tokenUse.summary();
+    console.log(`[TOKENS] calls=${tokens.calls} prompt=${tokens.prompt} completion=${tokens.completion} total=${tokens.total} missing=${tokens.missing_usage}`);
     await logMetric(supabase, device_id, usageDate, "ai_request", {
-      model: modelUsed, generation_type: routeLevel,
+      model: modelUsed, generation_type: routeLevel, tokens,
       classification_confidence: analysis.confidence, citation_issues: hadCitationIssues,
       safe_to_log: isSafeToLog, topic_keys: topicKeys,
       grader: graded.status, grader_kept: graded.kept, grader_candidates: graded.candidates,

@@ -75,7 +75,7 @@ globalThis.fetch = async (url, init) => {
     groqCalls.push({ kind, model: body.model, sys, body });
     const out = scenario[kind](sys, body);
     if (out === "__500__") return new Response("boom", { status: 500 });
-    return new Response(JSON.stringify({ choices: [{ message: { content: out } }] }), { status: 200 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: out } }], usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } }), { status: 200 });
   }
   return realFetch(url, init);
 };
@@ -253,6 +253,19 @@ ok("falls back per side and still retrieves", () => {
   assert.equal(L.status, 200); assert.deepEqual(retr().legacyFallback, ["quran", "hadith"]);
   const sys = groqCalls.find(c => c.kind === "grader").sys;
   assert.match(sys, /Sahih Bukhari #5480/); assert.match(sys, /Quran 18:22/);
+});
+
+// ───────── Scenario M: token usage is recorded per request (counts only) ─────────
+console.log("M. token usage");
+scenario = { quranRows, hadith, texts: textsFrom(quranRows, hadith),
+  grader: () => '{"relevant": []}', verifier: () => "[]", gen: () => "Allahu A'lam." };
+await ask("Can I have a guardian dog");
+ok("ai_request event carries per-role token totals that add up", () => {
+  const tk = events.find(e => e.event === "ai_request")?.properties?.tokens;
+  assert.ok(tk, "no tokens"); assert.ok(tk.calls >= 2);
+  assert.equal(tk.prompt, tk.calls * 100); assert.equal(tk.completion, tk.calls * 50); assert.equal(tk.total, tk.calls * 150);
+  assert.ok(tk.by_role.generate && tk.by_role.grade); assert.equal(tk.missing_usage, 0);
+  assert.ok(!JSON.stringify(tk).includes("guardian"));
 });
 
 // ───────── Scenario G: valid school evidence is honored ─────────
