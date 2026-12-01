@@ -1405,13 +1405,10 @@ Deno.serve(async (req: Request) => {
     // Pro status
     const quotaIdentity = authenticatedAs ? authenticatedAs.sub : device_id;
     let isUnlocked = false;
-    if (!authenticatedAs) {
-      const { data: licenseRow } = await supabase.from("licenses").select("id")
-        .contains("used_by", [device_id]).is("revoked_at", null).limit(1).maybeSingle();
-      isUnlocked = !!licenseRow;
-    } else {
-      isUnlocked = true;
-    }
+    const licenceIdentity = authenticatedAs ? authenticatedAs.sub : device_id;
+    const { data: licenseRow } = await supabase.from("licenses").select("id")
+      .contains("used_by", [licenceIdentity]).is("revoked_at", null).limit(1).maybeSingle();
+    isUnlocked = !!licenseRow;
 
     const usageDate = resolveUsageDate(local_date);
     let remaining = 999;
