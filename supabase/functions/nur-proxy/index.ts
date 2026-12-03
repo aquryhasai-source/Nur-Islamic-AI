@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex,
-  extractClaimsCore, finalizeAnswer,
+  extractClaimsCore, finalizeAnswer, extractJson,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
 import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
@@ -10,6 +10,10 @@ import { qdrantConfigFromEnv, createQdrantClient } from "./qdrant.ts";
 import { embeddingProviderFromEnv } from "./embeddings.ts";
 import { HADITH_COLLECTION_LABELS, mapQuranResults, mapHadithResults } from "./evidenceMap.ts";
 import { UsageTracker } from "./usage.ts";
+import {
+  CONCEPT_SYSTEM_PROMPT, buildConceptUserMessage, parseConcepts, buildLexicalQueries, conceptStems,
+  filterByConcepts, intentFromConcepts, type Concepts,
+} from "./concepts.ts";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CONFIGURATION
@@ -96,11 +100,13 @@ interface SideInfo {
   vectorSkipped?: string;  // "unconfigured" | "circuit_open"
   vectorError?: string;
   dropped?: Record<string, number>;
+  offTopic?: number;       // passages dropped because they touch none of the question's issues
 }
 interface RetrievalInfo {
   quran?: SideInfo;
   hadith?: SideInfo;
   legacyFallback: string[]; // sides that fell back to the pre-hybrid retrieval ("quran", "hadith")
+  concepts?: boolean;       // true when retrieval was driven by the concept step
 }
 
 interface QueryAnalysis {
@@ -400,6 +406,34 @@ function expandQuery(query: string): string {
   }
   const baseTokens = words.filter(t => t.length >= 2);
   return [...new Set([...baseTokens, ...terms])].join(" ");
+}
+
+// Keyword text for the fallback path (concept step unavailable). The lexical RPC keeps only the first 12 terms,
+// so the question's most specific words go first, then curated expansions, then the rest. (Previously the raw
+// question, stopwords included, filled the window and the expansions never reached the search.)
+function fallbackLexicalQuery(question: string): string {
+  const base = extractKeywords(question);
+  const own = new Set(question.toLowerCase().split(/[^a-z0-9':-]+/));
+  const extras = expandQuery(question).split(" ").filter((t) => t && !own.has(t) && !base.includes(t));
+  return [...new Set([...base.slice(0, 4), ...extras, ...base.slice(4)])].join(" ");
+}
+
+// Folds the concept step into the rule-based analysis. The concept call understands "is X allowed" in any wording,
+// so its intent wins when it gives one; its issue words drive the scholarly-rulings lookup.
+function applyConcepts(a: QueryAnalysis, c: Concepts | null): QueryAnalysis {
+  if (!c) return a;
+  const intent = intentFromConcepts(c) ?? a.intent;
+  const issueWords = c.issues.flatMap((i) => [...i.name.toLowerCase().split(/[^a-z]+/), ...i.keywords]).filter((w) => w.length >= 3);
+  const isRuling = intent === "fiqh_ruling";
+  return {
+    ...a,
+    intent,
+    keywords: issueWords.length ? [...new Set(issueWords)].slice(0, 12) : a.keywords,
+    isPersonal: a.isPersonal || c.intent === "personal",
+    complexity: isRuling ? "complex" : a.complexity,
+    confidence: isRuling ? Math.max(a.confidence, CLASSIFICATION_CONFIDENCE_THRESHOLD) : a.confidence,
+    reason: isRuling && a.complexity !== "complex" ? "concept step: ruling question" : a.reason,
+  };
 }
 
 // Intent classification and query decomposition
@@ -764,13 +798,17 @@ async function detectEntities(supabase: any, query: string): Promise<EntityRecor
 const SEARCH_QURAN_K = 8;
 const SEARCH_HADITH_K = 8;
 const SEARCH_HADITH_FETCH = 16;
+// With concepts, fetch a wider pool: off-topic passages are filtered out before the caps above apply.
+const CONCEPT_QURAN_FETCH = 20;
+const CONCEPT_HADITH_FETCH = 24;
 
-function sideInfo(outcome: SearchOutcome, kept: number, dropped: Record<string, number>): SideInfo {
+function sideInfo(outcome: SearchOutcome, kept: number, dropped: Record<string, number>, offTopic = 0): SideInfo {
   const d = outcome.diagnostics;
   return {
     mode: outcome.mode, degraded: outcome.degraded, vector: d.vectorCount, lexical: d.lexicalCount, kept,
     vectorMs: d.vectorMs, lexicalMs: d.lexicalMs, vectorSkipped: d.vectorSkipped, vectorError: d.vectorError,
     dropped: Object.keys(dropped).length ? dropped : undefined,
+    offTopic: offTopic || undefined,
   };
 }
 
@@ -781,6 +819,7 @@ async function searchEvidence(
   supabase: any,
   semanticQuery: string,
   lexicalQuery: string,
+  concepts: Concepts | null = null,
 ): Promise<{ quran: QuranVerse[] | null; hadith: HadithRecord[] | null; info: RetrievalInfo }> {
   const qdrantCfg = qdrantConfigFromEnv((k) => Deno.env.get(k));
   const embedder = qdrantCfg ? embeddingProviderFromEnv((k) => Deno.env.get(k)) : null;
@@ -789,27 +828,33 @@ async function searchEvidence(
     qdrant: qdrantCfg && embedder ? createQdrantClient(qdrantCfg) : null,
     embedder,
   });
-  const info: RetrievalInfo = { legacyFallback: [] };
+  const useConcepts = !!concepts && concepts.issues.length > 0;
+  const info: RetrievalInfo = { legacyFallback: [], concepts: useConcepts };
+  const stems = useConcepts ? conceptStems(concepts!) : new Set<string>();
+  const lexicalQueries = useConcepts ? buildLexicalQueries(concepts!, semanticQuery) : undefined;
+  const embedQuery = useConcepts && concepts!.semanticQuery ? concepts!.semanticQuery : semanticQuery;
 
   const [q, h] = await Promise.allSettled([
-    service.search(semanticQuery, { sourceType: "quran", finalK: SEARCH_QURAN_K, lexicalQuery }),
-    service.search(semanticQuery, { sourceType: "hadith", finalK: SEARCH_HADITH_FETCH, lexicalQuery }),
+    service.search(embedQuery, { sourceType: "quran", finalK: useConcepts ? CONCEPT_QURAN_FETCH : SEARCH_QURAN_K, lexicalQuery, lexicalQueries }),
+    service.search(embedQuery, { sourceType: "hadith", finalK: useConcepts ? CONCEPT_HADITH_FETCH : SEARCH_HADITH_FETCH, lexicalQuery, lexicalQueries }),
   ]);
 
   let quran: QuranVerse[] | null = null;
   if (q.status === "fulfilled") {
-    const m = mapQuranResults(q.value.results, SEARCH_QURAN_K);
+    const f = filterByConcepts(q.value.results, stems, q.value.pinnedIds ?? []);
+    const m = mapQuranResults(f.kept, SEARCH_QURAN_K);
     quran = m.items;
-    info.quran = sideInfo(q.value, m.items.length, m.dropped);
+    info.quran = sideInfo(q.value, m.items.length, m.dropped, f.dropped);
   } else {
     console.error("[Search] quran search failed:", String(q.reason?.message ?? q.reason).slice(0, 200));
   }
 
   let hadith: HadithRecord[] | null = null;
   if (h.status === "fulfilled") {
-    const m = mapHadithResults(h.value.results, SEARCH_HADITH_K);
+    const f = filterByConcepts(h.value.results, stems, h.value.pinnedIds ?? []);
+    const m = mapHadithResults(f.kept, SEARCH_HADITH_K);
     hadith = m.items;
-    info.hadith = sideInfo(h.value, m.items.length, m.dropped);
+    info.hadith = sideInfo(h.value, m.items.length, m.dropped, f.dropped);
   } else {
     console.error("[Search] hadith search failed:", String(h.reason?.message ?? h.reason).slice(0, 200));
   }
@@ -822,6 +867,7 @@ function formatSide(s?: SideInfo): string {
   if (s.vectorSkipped) parts.push(`skipped=${s.vectorSkipped}`);
   if (s.vectorError) parts.push(`err=${s.vectorError}`);
   if (s.dropped) parts.push(`dropped=${JSON.stringify(s.dropped)}`);
+  if (s.offTopic) parts.push(`offtopic=${s.offTopic}`);
   return parts.join(",");
 }
 
@@ -830,11 +876,12 @@ async function assembleEvidence(
   query: string,
   analysis: QueryAnalysis,
   semanticQuery: string = query,
+  concepts: Concepts | null = null,
 ): Promise<EvidenceBundle> {
   // `query` is the synonym-expanded text (good for keyword matching); `semanticQuery` is the user's own wording
   // (better for the embedding model). The legacy paths below keep using the expanded text exactly as before.
   const [searched, entities, scholarly] = await Promise.all([
-    searchEvidence(supabase, semanticQuery, query).catch((e) => {
+    searchEvidence(supabase, semanticQuery, fallbackLexicalQuery(semanticQuery), concepts).catch((e) => {
       console.error("[Search] unexpected failure, using legacy retrieval:", String(e?.message ?? e).slice(0, 200));
       return null;
     }),
@@ -858,7 +905,7 @@ async function assembleEvidence(
     hadiths = (await retrieveHadiths(query)).records;
   }
 
-  console.log(`[RAG] search quran(${formatSide(retrieval.quran)}) hadith(${formatSide(retrieval.hadith)}) legacy=${retrieval.legacyFallback.join("+") || "none"}`);
+  console.log(`[RAG] search concepts=${retrieval.concepts ? "on" : "off"} quran(${formatSide(retrieval.quran)}) hadith(${formatSide(retrieval.hadith)}) legacy=${retrieval.legacyFallback.join("+") || "none"}`);
   return { quran, hadith: hadiths, scholarly, entities, retrieval };
 }
 
@@ -866,7 +913,7 @@ async function assembleEvidence(
 // SYSTEM PROMPT CONSTRUCTION (Structured Evidence + Citation Rules)
 // ──────────────────────────────────────────────────────────────────────────────
 
-function buildSystemPrompt(evidence: EvidenceBundle, analysis: QueryAnalysis, userSchoolPref: string | null): string {
+function buildSystemPrompt(evidence: EvidenceBundle, analysis: QueryAnalysis, userSchoolPref: string | null, concepts: Concepts | null = null): string {
   const index = buildCitationIndex(evidence);
   const numFor = new Map(index.map(e => [e.sourceId, e.num]));
   const hasSources = index.length > 0;
@@ -925,7 +972,7 @@ function buildSystemPrompt(evidence: EvidenceBundle, analysis: QueryAnalysis, us
     : `6. SCHOOLS: NO SCHOLARLY RULINGS WERE RETRIEVED. Do NOT state what the Hanafi, Maliki, Shafi'i or Hanbali schools (or "the four schools") hold, and do not name a school as holding any position. If the user asks about a school's view, say that school-specific rulings are not yet available in NUR's verified sources and suggest a qualified scholar.`;
 
   const citationRules = hasSources
-    ? `SOURCES RETRIEVED AND VERIFIED AS RELEVANT FOR THIS QUESTION:
+    ? `SOURCES FOUND FOR THIS QUESTION (search results: each touches the question's subject, but not every one settles it — rely only on those whose text directly addresses the point you are making):
 ${srcBlock}
 CITATION RULES — MANDATORY:
 
@@ -933,7 +980,7 @@ CITATION RULES — MANDATORY:
 2. Cite a source only if its text directly supports the sentence it is attached to. Do not cite a source that merely shares a word with the question.
 3. Never quote, cite or attribute any verse or hadith that is not in the list above. Never cite from memory.
 4. Never attribute a saying to the Prophet ﷺ unless that exact narration is in the list above.
-5. If the sources above do not answer the question (or only part of it), say so plainly: "The sources available to me do not specifically address ..." and answer only what you can from them. It is better to omit a citation than to misuse one.
+5. If the sources above do not settle the question, explain what they do establish and the principles they show, and say that applying them to this exact case is a matter for a qualified scholar. Speak about what the Quran and Sunnah say, never about what you were given: do not mention NŪR's library, database or search, and never write phrases such as "the sources available to me", "the sources we have" or "the sources provided". It is better to omit a citation than to misuse one.
 ${schoolRule}
 7. Distinguish primary sources (Quran/Hadith) from scholarly interpretation.
 `
@@ -942,11 +989,20 @@ ${schoolRule}
 - Do NOT cite anything: no bracketed numbers, no verse references, no hadith numbers, no collection names.
 - Do NOT write "the Prophet ﷺ said ..." or quote any verse or hadith.
 - Do NOT state what any school of thought (Hanafi, Maliki, Shafi'i, Hanbali) holds.
-- Begin with one warm sentence that shows you understood what they are asking, then say gently that you could not find a verified source in NUR's library for this exact question.
+- Begin with one warm sentence that shows you understood what they are asking, then say gently that you could not find a specific verse or authentic hadith that addresses this exact question.
 - If the question asks whether something is permitted, forbidden, obligatory, valid or invalid (a ruling), do NOT give a verdict and do NOT say what "scholars", "many scholars" or "the majority" hold. Say that you cannot give a sourced ruling here and advise asking a qualified scholar. You may add one or two sentences on general, non-controversial background only.
 - For any other question, give only widely-established general knowledge (definitions, history, well-known practice), framed as general knowledge. Do NOT state specific numbers, percentages, thresholds, amounts, dates or counts unless you are certain they are universally agreed.
 - Keep it short.
 `;
+
+  const issueNames = (concepts?.issues ?? []).map((i) => i.name);
+  const issuesBlock = issueNames.length
+    ? `
+ISSUES THIS QUESTION INVOLVES (from question analysis — a map for structuring the answer, NOT evidence): ${issueNames.join("; ")}.
+- Organise the answer around these issues. Address each issue the sources above speak to, with citations.
+- You may name the remaining issues as considerations a scholar would weigh, but state no ruling, and attribute no view to scholars or schools, on any issue the sources above do not cover.
+`
+    : "";
 
   return `You are NŪR, a warm, caring and precise Islamic knowledge companion grounded in the Quran, authentic Sunnah, and recognized scholarship.
 
@@ -968,6 +1024,7 @@ COMMON PHRASE ACCURACY: Use EXACT transliterations:
 If a phrase isn't listed, use Arabic script or English paraphrase — don't invent transliterations.
 
 ${citationRules}
+${issuesBlock}
 ${entityBlock}
 
 TONE AND VOICE:
@@ -995,7 +1052,7 @@ RESPONSE STYLE:
 
 async function callGroqOnce(
   model: string, systemPrompt: string, messages: { role: string; content: string }[],
-  opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean; track?: UsageTracker; role?: string } = {},
+  opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean; track?: UsageTracker; role?: string; signal?: AbortSignal } = {},
 ): Promise<
   { ok: true; reply: string } | { ok: false; rateLimited: true; retryAfter: number } | { ok: false; rateLimited: false; error: string }
 > {
@@ -1007,6 +1064,7 @@ async function callGroqOnce(
       ...(opts.lowReasoning && model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
       messages: [{ role: "system", content: systemPrompt }, ...messages.map(m => ({ role: m.role, content: m.content }))],
     }),
+    signal: opts.signal,
   });
   if (res.status === 429) {
     const retryAfterHeader = res.headers.get("retry-after");
@@ -1047,8 +1105,41 @@ async function generateReply(level: "light" | "complex", systemPrompt: string, m
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// RELEVANCE GRADER (before generation) + CLAIM VERIFIER (after generation)
+// CONCEPT STEP (before retrieval)
 // ──────────────────────────────────────────────────────────────────────────────
+
+const CONCEPT_TIMEOUT_MS = parseInt(Deno.env.get("NUR_CONCEPT_TIMEOUT_MS") ?? "6000", 10);
+const CONCEPTS_ENABLED = Deno.env.get("NUR_CONCEPTS") !== "0"; // kill switch: set NUR_CONCEPTS=0 to use the old retrieval
+
+/**
+ * One small call that names the Islamic issues a question involves and the words those issues use in the
+ * translations. Never throws and never blocks the answer: on timeout, rate limit, bad JSON or any error it returns
+ * null and retrieval falls back to the previous keyword path.
+ */
+async function extractConcepts(
+  question: string, history: { role: string; content: string }[], track?: UsageTracker,
+): Promise<Concepts | null> {
+  if (!CONCEPTS_ENABLED || !question.trim()) return null;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), CONCEPT_TIMEOUT_MS);
+  try {
+    const res = await callGroqOnce(MODEL_LIGHT, CONCEPT_SYSTEM_PROMPT,
+      [{ role: "user", content: buildConceptUserMessage(question, history) }],
+      { maxTokens: 700, temperature: 0, lowReasoning: true, track, role: "concepts", signal: ac.signal });
+    if (!res.ok) {
+      console.warn(`[Concepts] unavailable: ${"rateLimited" in res && res.rateLimited ? "rate_limited" : "error"}`);
+      return null;
+    }
+    const c = parseConcepts(extractJson(res.reply));
+    if (!c) console.warn("[Concepts] unusable output, using keyword fallback");
+    return c;
+  } catch (e: any) {
+    console.warn(`[Concepts] failed: ${e?.name === "AbortError" ? "timeout" : String(e?.message ?? e).slice(0, 120)}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CITATION VALIDATION (Enhanced)
@@ -1449,21 +1540,27 @@ Deno.serve(async (req: Request) => {
 
     // Query analysis. The client may prepend "[Context: ...]"; strip it BEFORE any matching or expansion.
     const cleanQuestion = stripContextPreamble(userQuery);
-    const analysis = await analyzeQuery(cleanQuestion, supabase);
+    const tokenUse = new UsageTracker();
+    const priorTurns = msgs.slice(0, -1).map((m) => ({ role: m.role, content: stripContextPreamble(m.content) }));
+    const [baseAnalysis, concepts] = await Promise.all([
+      analyzeQuery(cleanQuestion, supabase),
+      extractConcepts(cleanQuestion, priorTurns, tokenUse),
+    ]);
+    const analysis = applyConcepts(baseAnalysis, concepts);
+    if (concepts) console.log(`[Concepts] intent=${concepts.intent} issues=${concepts.issues.map((i) => i.name).join(" | ") || "none"}`);
     const topicKeys = matchTopics(cleanQuestion).map((t) => t.key);
     const routeLevel = analysis.confidence >= CLASSIFICATION_CONFIDENCE_THRESHOLD ? analysis.complexity : "complex";
     const isSafeToLog = routeLevel !== "complex" && !analysis.isPersonal && !analysis.isTimeSensitive;
 
     const ragQuery = expandQuery(cleanQuestion);
-    console.log(`[RAG] expanded query: ${ragQuery.slice(0, 120)}...`);
+    if (!concepts) console.log(`[RAG] keyword fallback query: ${fallbackLexicalQuery(cleanQuestion).slice(0, 120)}...`);
 
     // Retrieval
-    const tokenUse = new UsageTracker();
-    const evidence = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion);
+    const evidence = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion, concepts);
     console.log(`[RAG] retrieved quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
 
     // Generation
-    const systemPrompt = buildSystemPrompt(evidence, analysis, userSchoolPref);
+    const systemPrompt = buildSystemPrompt(evidence, analysis, userSchoolPref, concepts);
     const genResult = await generateReply(routeLevel, systemPrompt, msgs, tokenUse);
 
     if ("rateLimited" in genResult) {
@@ -1535,6 +1632,7 @@ Deno.serve(async (req: Request) => {
       classification_confidence: analysis.confidence, citation_issues: hadCitationIssues,
       safe_to_log: isSafeToLog, topic_keys: topicKeys,
       pipeline: "single_pass",
+      concepts: concepts ? { intent: concepts.intent, issues: concepts.issues.length } : null,
       retrieval: evidence.retrieval,
       claims: claims.length, removed_sentences: final.removedSentences,
       school_sentences_removed: final.schoolSentencesRemoved,

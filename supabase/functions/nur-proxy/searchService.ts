@@ -57,6 +57,9 @@ export interface SearchOptions {
   sourceType?: SourceType;      // restrict to quran or hadith
   grade?: Grade;                // restrict hadith to one grade (applies to the vector side)
   lexicalQuery?: string;        // optional different text for the keyword side (e.g. synonym-expanded); default = query
+  // Several keyword queries (e.g. one per issue the question involves). Each runs separately and is fused as its own
+  // ranked list, so one issue's common words cannot crowd the others out. Takes precedence over lexicalQuery.
+  lexicalQueries?: string[];
 }
 
 export type SearchMode = "hybrid" | "lexical_only" | "vector_only";
@@ -79,6 +82,8 @@ export interface SearchOutcome {
   degraded: boolean;
   ids: number[];
   results: IslamicText[];
+  /** Exact references the user asked for ("Bukhari 1", "2:255"). Callers must not filter these out. */
+  pinnedIds?: number[];
   diagnostics: SearchDiagnostics;
 }
 
@@ -227,6 +232,8 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
       const clean = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 500);
       const query = clean(rawQuery);
       const lexicalQuery = opts.lexicalQuery ? clean(opts.lexicalQuery) || query : query;
+      const extraQueries = (opts.lexicalQueries ?? []).map(clean).filter(Boolean);
+      const lexicalQueries = extraQueries.length ? [...new Set(extraQueries)] : [lexicalQuery];
       const o = {
         vectorTopK: opts.vectorTopK ?? 15,
         lexicalTopK: opts.lexicalTopK ?? 15,
@@ -273,17 +280,23 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
         });
 
       // ---- lexical branch -------------------------------------------------------------------------
-      const lexicalBranch: Promise<LexicalHit[]> = db.lexical(lexicalQuery, o.lexicalTopK, opts.sourceType).then((hits) => {
+      // One call per keyword query; the branch fails only if every call fails.
+      const lexicalBranch: Promise<LexicalHit[][]> = Promise.allSettled(
+        lexicalQueries.map((lq) => db.lexical(lq, o.lexicalTopK, opts.sourceType)),
+      ).then((settled) => {
         diagnostics.lexicalMs = Date.now() - t0;
-        return hits;
+        const ok = settled.filter((r): r is PromiseFulfilledResult<LexicalHit[]> => r.status === "fulfilled");
+        if (!ok.length) throw (settled[0] as PromiseRejectedResult).reason;
+        return ok.map((r) => r.value);
       });
 
       const [vRes, lRes] = await Promise.allSettled([vectorBranch, lexicalBranch]);
 
       const vectorHits = vRes.status === "fulfilled" ? vRes.value : [];
-      const lexicalHits = lRes.status === "fulfilled" ? lRes.value : [];
+      const lexicalLists = lRes.status === "fulfilled" ? lRes.value : [];
+      const lexicalHits = lexicalLists.flat();
       diagnostics.vectorCount = vectorHits.length;
-      diagnostics.lexicalCount = lexicalHits.length;
+      diagnostics.lexicalCount = new Set(lexicalHits.map((h) => h.id)).size;
 
       const vectorFailed = vRes.status === "rejected" && !vectorSkipped;
       if (vRes.status === "rejected" && !vectorSkipped) {
@@ -300,11 +313,13 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
       }
 
       // ---- fuse -----------------------------------------------------------------------------------
-      const pinned = lexicalHits.filter((h) => h.kind === "reference").map((h) => h.id); // exact "Bukhari 1" style asks
+      const pinned = [...new Set(lexicalHits.filter((h) => h.kind === "reference").map((h) => h.id))]; // exact "Bukhari 1" style asks
       const fused = reciprocalRankFusion(
         [
           { name: "vector", weight: o.vectorWeight, ids: vectorHits.map((h) => h.id) },
-          { name: "lexical", weight: o.lexicalWeight, ids: lexicalHits.map((h) => h.id) },
+          ...lexicalLists.map((hits, i) => ({
+            name: i === 0 ? "lexical" : `lexical${i + 1}`, weight: o.lexicalWeight, ids: hits.map((h) => h.id),
+          })),
         ],
         o.rrfK,
       );
@@ -319,7 +334,7 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
         : vectorHits.length ? "vector_only" : "lexical_only";
       const degraded = Boolean(vectorSkipped === "circuit_open" || vectorFailed);
 
-      if (!orderedIds.length) return { mode, degraded, ids: [], results: [], diagnostics };
+      if (!orderedIds.length) return { mode, degraded, ids: [], results: [], pinnedIds: [], diagnostics };
 
       // ---- hydrate: single query against Supabase, the only place text comes from -------------------
       const rows = await db.hydrate(orderedIds);
@@ -340,7 +355,7 @@ export function createSearchService(deps: SearchServiceDeps): SearchService {
       if (diagnostics.droppedStaleIds || diagnostics.droppedNonAuthentic) {
         log({ type: "hydration_dropped", stale: diagnostics.droppedStaleIds, nonAuthentic: diagnostics.droppedNonAuthentic });
       }
-      return { mode, degraded, ids: results.map((r) => r.id), results, diagnostics };
+      return { mode, degraded, ids: results.map((r) => r.id), results, pinnedIds: pinned, diagnostics };
     },
   };
 }

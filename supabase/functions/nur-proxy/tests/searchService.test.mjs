@@ -379,3 +379,36 @@ test("lexicalQuery: blank override falls back to the query", async () => {
   await svc.search("bukhari 1", { lexicalQuery: "   " });
   assert.equal(db.calls.lexical[0].q, "bukhari 1");
 });
+
+test("lexicalQueries: each query runs separately and is fused as its own list; pinned refs are reported", async () => {
+  const calls = [];
+  const db = {
+    async lexical(q) {
+      calls.push(q);
+      if (q === "picture image") return [{ id: 10, score: 1, kind: "text" }, { id: 11, score: 0.5, kind: "text" }];
+      if (q === "music idle") return [{ id: 20, score: 1, kind: "text" }];
+      if (q === "bukhari 1") return [{ id: 1, score: 10, kind: "reference" }];
+      return [];
+    },
+    async hydrate(ids) {
+      return ids.map((id) => ({ id, sourceType: "hadith", collection: "bukhari", ref: String(id), refLabel: "", grade: "Sahih", textEn: `t${id}` }));
+    },
+  };
+  const svc = createSearchService({ db, qdrant: null, embedder: null, log: quiet(), breaker: new CircuitBreaker() });
+  const out = await svc.search("question", { lexicalQueries: ["picture image", "music idle", "bukhari 1", "  "] });
+  assert.deepEqual(calls, ["picture image", "music idle", "bukhari 1"]);
+  assert.deepEqual(out.ids.slice(0, 1), [1], "pinned reference first");
+  assert.ok(out.ids.indexOf(20) < out.ids.indexOf(11), "second issue's top hit beats first issue's second hit");
+  assert.deepEqual(out.pinnedIds, [1]);
+  assert.equal(out.diagnostics.lexicalCount, 4);
+});
+
+test("lexicalQueries: one failing query does not fail the keyword side", async () => {
+  const db = {
+    async lexical(q) { if (q === "bad") throw new Error("boom"); return [{ id: 5, score: 1, kind: "text" }]; },
+    async hydrate(ids) { return ids.map((id) => ({ id, sourceType: "quran", collection: "quran", ref: "1:1", refLabel: "", grade: null, textEn: "x" })); },
+  };
+  const svc = createSearchService({ db, qdrant: null, embedder: null, log: quiet(), breaker: new CircuitBreaker() });
+  const out = await svc.search("q", { lexicalQueries: ["bad", "good"] });
+  assert.deepEqual(out.ids, [5]);
+});
