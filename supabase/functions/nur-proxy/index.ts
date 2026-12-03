@@ -1481,7 +1481,7 @@ Deno.serve(async (req: Request) => {
     // Post-processing: Claims extraction and deterministic finalization
     const index = buildCitationIndex(evidence);
     const claims = extractClaimsCore(genResult.reply, index);
-    let verdicts: Map<number, Verdict> | null = null;
+    const verdicts = null as Map<number, Verdict> | null; // single-pass: no verifier call
     
     // Deterministic post-processing: drop unsupported sentences, [n] → readable names,
     // remove any citation/school label not backed by approved evidence, abstain if empty.
@@ -1517,8 +1517,8 @@ Deno.serve(async (req: Request) => {
             quran: evidence.quran.map(v => v.sourceId),
             hadith: evidence.hadith.map(h => h.sourceId),
             scholarly: evidence.scholarly.map(x => x.sourceId),
-            retrieved: { quran: retrieved.quran.length, hadith: retrieved.hadith.length, scholarly: retrieved.scholarly.length },
-            grader: graded.status, verification,
+            retrieved: { quran: evidence.quran.length, hadith: evidence.hadith.length, scholarly: evidence.scholarly.length },
+            pipeline: "single_pass",
           },
           model: modelUsed, generationType: routeLevel, hadCitationIssues,
           verificationResults: verificationLog, abstained: final.abstained, schoolContext: userSchoolPref ?? undefined,
@@ -1534,9 +1534,9 @@ Deno.serve(async (req: Request) => {
       model: modelUsed, generation_type: routeLevel, tokens,
       classification_confidence: analysis.confidence, citation_issues: hadCitationIssues,
       safe_to_log: isSafeToLog, topic_keys: topicKeys,
-      grader: graded.status, grader_kept: graded.kept, grader_candidates: graded.candidates,
-      retrieval: retrieved.retrieval,
-      verification, claims: claims.length, removed_sentences: final.removedSentences,
+      pipeline: "single_pass",
+      retrieval: evidence.retrieval,
+      claims: claims.length, removed_sentences: final.removedSentences,
       school_sentences_removed: final.schoolSentencesRemoved,
       abstained: final.abstained,
       school_context: userSchoolPref,
@@ -1555,7 +1555,6 @@ Deno.serve(async (req: Request) => {
       hasUnsupportedClaims,
       abstained: final.abstained,
       abstentionReason,
-      verification,
     });
 
   } catch (err: any) {

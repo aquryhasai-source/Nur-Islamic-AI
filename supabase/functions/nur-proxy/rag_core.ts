@@ -246,6 +246,10 @@ export function appendSchoolNote(text: string): string {
 // Claims (sentence-level) and final answer assembly
 // ──────────────────────────────────────────────────────────────────────────────
 
+// Verifier verdict shape. The single-pass engine passes null, but finalizeAnswer/sentencesToDrop keep the hook.
+export type VerdictStatus = "supported" | "partially_supported" | "contradicted" | "irrelevant" | "insufficient_evidence";
+export interface Verdict { claimIndex: number; status: VerdictStatus; explanation: string; }
+
 export interface ClaimLike {
   id: string;
   text: string;
