@@ -153,7 +153,15 @@ export function buildGraderPrompt(question: string, cands: GraderCandidate[]): s
 
 QUESTION: "${question.slice(0, 600)}"
 
-Keep a candidate ONLY if its text DIRECTLY addresses the specific subject of the question (the same thing, the same action, or the same ruling). Reject candidates that merely share a word, are about a different topic, or are only loosely related by theme. Example: a verse about orphans' guardians does NOT answer a question about guard dogs. When unsure, reject.
+Keep a candidate if its text DIRECTLY addresses the specific subject of the question (the same thing, the same action, or the same ruling) OR if it provides a CLASSICAL PRINCIPLE (Quranic verse, authentic hadith, or established scholarly maxim) that scholars use to DERIVE a ruling on the question's topic. Reject candidates that merely share a word, are about a different topic, or are only loosely related by theme.
+
+Examples:
+- A verse about orphans' guardians does NOT answer a question about guard dogs (different topics).
+- A hadith about picture-makers being punished IS relevant to a question about films/acting (classical principle of taswir applied to modern images).
+- A hadith about "woe to the liar who makes people laugh" IS relevant to a question about acting/entertainment (principle of falsehood for amusement).
+- A verse about lowering the gaze IS relevant to a question about appearing in films (principle of modesty/gaze).
+
+When unsure about direct relevance, check if the candidate provides a fiqh principle used for this type of ruling. If it does, keep it. If it only shares incidental vocabulary, reject it.
 
 CANDIDATES:
 ${cands.map(c => `${c.id} — ${c.header}: "${c.text}"`).join("\n")}
