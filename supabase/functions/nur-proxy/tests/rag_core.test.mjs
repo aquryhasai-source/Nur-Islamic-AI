@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   extractJson, sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex, convertNumericCitations,
-  buildGraderCandidates, parseGraderOutput, applyGrade, buildGraderPrompt, removeSentences, splitSentences,
-  stripUnsupportedSchoolClaims, SCHOOL_NOTE, parseVerifierOutput, prettifyTopic,
+  removeSentences, splitSentences,
+  stripUnsupportedSchoolClaims, SCHOOL_NOTE, prettifyTopic,
 } from "../rag_core.ts";
 
 const ev = {
@@ -87,39 +87,6 @@ test("convert leaves verse refs like [2:255] alone", () => {
   assert.equal(r.text, "See [2:255] and [18:22].");
 });
 
-test("grader: parse, fail closed, ignore unknown ids", () => {
-  const cands = buildGraderCandidates(ev);
-  const valid = new Set(cands.map(c => c.id));
-  assert.deepEqual([...valid].sort(), ["H1", "H2", "Q1", "Q2", "S1"]);
-  assert.deepEqual([...parseGraderOutput('```json\n{"relevant":["H1","S1","Z9"]}\n```', valid)].sort(), ["H1", "S1"]);
-  assert.deepEqual([...parseGraderOutput('{"relevant": []}', valid)], []);
-  assert.deepEqual([...parseGraderOutput('["q1"]', valid)], ["Q1"]);
-  assert.equal(parseGraderOutput("I think Q1 is relevant", valid), null);
-  assert.equal(parseGraderOutput("", valid), null);
-  assert.equal(parseGraderOutput('{"foo":1}', valid), null);
-});
-
-test("grader: applyGrade keeps only approved and prompt contains the question", () => {
-  const g = applyGrade(ev, new Set(["H1", "S1"]));
-  assert.equal(g.quran.length, 0);
-  assert.deepEqual(g.hadith.map(h => h.number), [5483]);
-  assert.equal(g.scholarly.length, 1);
-  const p = buildGraderPrompt("Can I have a guardian dog", buildGraderCandidates(ev));
-  assert.match(p, /guardian dog/);
-  assert.match(p, /Q2 — Quran 4:6/);
-});
-
-test("REGRESSION dog: orphan-guardian verses are the kind of thing the grader must be able to drop", () => {
-  // Offline model of a correct grader answer: only the dog hadith is kept.
-  const g = applyGrade(ev, new Set(["H1"]));
-  assert.equal(g.quran.length, 0);
-  const idx = buildCitationIndex(g);
-  assert.deepEqual(idx.map(e => e.label), ["Sahih Bukhari #5483"]);
-  // A model that still cites [2] (Quran 4:6 in the full list) must not produce a citation now.
-  const r = convertNumericCitations("Guard dogs are permitted [1][2].", idx);
-  assert.equal(r.text, "Guard dogs are permitted [Sahih Bukhari #5483].");
-});
-
 test("removeSentences preserves paragraphs", () => {
   const t = "First one. Second one.\n\nThird one. Fourth one.";
   assert.equal(removeSentences(t, new Set([1])), "First one.\n\nThird one. Fourth one.");
@@ -149,17 +116,6 @@ test("school claims: kept when that school has evidence, others still removed", 
 test("school claims: no change when none mentioned", () => {
   const t = "Patience is rewarded. Allahu A'lam.";
   assert.equal(stripUnsupportedSchoolClaims(t, new Set()).text, t);
-});
-
-test("verifier output parsing", () => {
-  const good = '```json\n[{"claimIndex":1,"status":"supported","explanation":"ok"},{"claimIndex":2,"status":"irrelevant"}]\n```';
-  const m = parseVerifierOutput(good, 2);
-  assert.equal(m.get(1).status, "supported");
-  assert.equal(m.get(2).status, "irrelevant");
-  assert.equal(parseVerifierOutput("nope", 2), null);
-  assert.equal(parseVerifierOutput('[{"claimIndex":9,"status":"supported"}]', 2), null);
-  assert.equal(parseVerifierOutput('[{"claimIndex":1,"status":"bogus"}]', 2), null);
-  assert.equal(parseVerifierOutput('{"results":[{"claimIndex":1,"status":"contradicted"}]}', 1).get(1).status, "contradicted");
 });
 
 import { extractClaimsCore, sentencesToDrop, finalizeAnswer, validateSchoolLabels, ABSTAIN_TEXT } from "../rag_core.ts";

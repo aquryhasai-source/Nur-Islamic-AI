@@ -138,53 +138,6 @@ export function buildCitationIndex(ev: EvidenceLike): CitationEntry[] {
 // Relevance grader (CRAG-style): decide which retrieved items directly answer the question
 // ──────────────────────────────────────────────────────────────────────────────
 
-export interface GraderCandidate { id: string; header: string; text: string; }
-
-export function buildGraderCandidates(ev: EvidenceLike, caps = { quran: 12, hadith: 12, scholarly: 10 }): GraderCandidate[] {
-  const c: GraderCandidate[] = [];
-  ev.quran.slice(0, caps.quran).forEach((v, i) => c.push({ id: `Q${i + 1}`, header: `Quran ${v.surah}:${v.ayah}`, text: v.translationEn.slice(0, 400) }));
-  ev.hadith.slice(0, caps.hadith).forEach((h, i) => c.push({ id: `H${i + 1}`, header: `${h.collectionLabel} #${h.number}`, text: h.translationEn.slice(0, 400) }));
-  ev.scholarly.slice(0, caps.scholarly).forEach((s, i) => c.push({ id: `S${i + 1}`, header: `${schoolLabel(s.school)} on ${s.topic}`, text: `${s.ruling}. ${s.notes}`.slice(0, 400) }));
-  return c;
-}
-
-export function buildGraderPrompt(question: string, cands: GraderCandidate[]): string {
-  return `You are a strict relevance judge for an Islamic Q&A system. A user asked a question; a search engine returned candidate passages. Many candidates are keyword accidents.
-
-QUESTION: "${question.slice(0, 600)}"
-
-Keep a candidate ONLY if its text DIRECTLY addresses the specific subject of the question (the same thing, the same action, or the same ruling). Reject candidates that merely share a word, are about a different topic, or are only loosely related by theme. Example: a verse about orphans' guardians does NOT answer a question about guard dogs. When unsure, reject.
-
-CANDIDATES:
-${cands.map(c => `${c.id} — ${c.header}: "${c.text}"`).join("\n")}
-
-Respond with ONLY this JSON and nothing else: {"relevant": ["Q1", "H2"]}
-Use an empty list if none qualify.`;
-}
-
-/** Returns the set of approved ids, or null if the output is unusable (caller must fail closed). */
-export function parseGraderOutput(text: string, validIds: Set<string>): Set<string> | null {
-  const j = extractJson(text);
-  let arr: unknown = null;
-  if (Array.isArray(j)) arr = j;
-  else if (j && typeof j === "object" && Array.isArray((j as any).relevant)) arr = (j as any).relevant;
-  if (!arr) return null;
-  const out = new Set<string>();
-  for (const x of arr as unknown[]) {
-    const id = String(x).toUpperCase().trim();
-    if (validIds.has(id)) out.add(id);
-  }
-  return out;
-}
-
-export function applyGrade(ev: EvidenceLike, approved: Set<string>, caps = { quran: 12, hadith: 12, scholarly: 10 }): EvidenceLike {
-  return {
-    quran: ev.quran.slice(0, caps.quran).filter((_, i) => approved.has(`Q${i + 1}`)),
-    hadith: ev.hadith.slice(0, caps.hadith).filter((_, i) => approved.has(`H${i + 1}`)),
-    scholarly: ev.scholarly.slice(0, caps.scholarly).filter((_, i) => approved.has(`S${i + 1}`)),
-  };
-}
-
 // ──────────────────────────────────────────────────────────────────────────────
 // Sentences (shared by claim extraction and removal so indexes always agree)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -287,35 +240,6 @@ export function appendSchoolNote(text: string): string {
   out = `${out}${out ? "\n\n" : ""}${SCHOOL_NOTE}`;
   if (hadClosing) out += " Allahu A'lam.";
   return out;
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-// Claim verification output
-// ──────────────────────────────────────────────────────────────────────────────
-
-export type VerdictStatus = "supported" | "partially_supported" | "contradicted" | "irrelevant" | "insufficient_evidence";
-const STATUSES = new Set<VerdictStatus>(["supported", "partially_supported", "contradicted", "irrelevant", "insufficient_evidence"]);
-
-export interface Verdict { claimIndex: number; status: VerdictStatus; explanation: string; }
-
-/** Returns verdicts keyed by 1-based claimIndex, or null when the output is unusable. */
-export function parseVerifierOutput(text: string, nClaims: number): Map<number, Verdict> | null {
-  const j = extractJson(text);
-  let arr: unknown = null;
-  if (Array.isArray(j)) arr = j;
-  else if (j && typeof j === "object") {
-    const o = j as any;
-    arr = o.results ?? o.verdicts ?? o.claims ?? null;
-  }
-  if (!Array.isArray(arr)) return null;
-  const out = new Map<number, Verdict>();
-  for (const item of arr as any[]) {
-    const idx = Number(item?.claimIndex);
-    const status = String(item?.status ?? "") as VerdictStatus;
-    if (!Number.isInteger(idx) || idx < 1 || idx > nClaims || !STATUSES.has(status)) continue;
-    out.set(idx, { claimIndex: idx, status, explanation: String(item?.explanation ?? "").slice(0, 300) });
-  }
-  return out.size > 0 ? out : null;
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

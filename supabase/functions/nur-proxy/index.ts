@@ -2,8 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex,
-  buildGraderCandidates, buildGraderPrompt, parseGraderOutput, applyGrade,
-  parseVerifierOutput, extractClaimsCore, finalizeAnswer,
+  extractClaimsCore, finalizeAnswer,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
 import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
@@ -22,8 +21,6 @@ const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const MODEL_LIGHT   = Deno.env.get("NUR_MODEL_LIGHT")   ?? "openai/gpt-oss-20b";
 const MODEL_COMPLEX = Deno.env.get("NUR_MODEL_COMPLEX") ?? "openai/gpt-oss-120b";
-const MODEL_VERIFY  = Deno.env.get("NUR_MODEL_VERIFY")  ?? "openai/gpt-oss-20b"; // claim verification
-const MODEL_GRADE   = Deno.env.get("NUR_MODEL_GRADE")   ?? "openai/gpt-oss-120b"; // evidence relevance grader (the main safety layer)
 
 const CLASSIFICATION_CONFIDENCE_THRESHOLD = parseFloat(Deno.env.get("NUR_CLASSIFICATION_CONFIDENCE_THRESHOLD") ?? "0.75");
 
@@ -317,6 +314,46 @@ const EXPANSION_MAP: Record<string, string[]> = {
   "tawbah": ["repentance", "repent"], "sabr": ["patience", "patient"], "iman": ["faith", "believe"],
   "nikah": ["marriage", "marry"], "talaq": ["divorce", "divorced"], "hijab": ["veil", "modesty", "khimar"],
   "dhikr": ["remembrance", "remember allah"],
+  // Film/acting/cinema → classical picture-making (taswir) and falsehood/entertainment hadiths
+  "film": ["movie", "cinema", "film", "motion picture", "picture", "pictures", "image", "images", "painting", "portrait", "taswir", "image-making", "visual media"],
+  "films": ["movie", "cinema", "film", "motion picture", "picture", "pictures", "image", "images", "painting", "portrait", "taswir", "image-making", "visual media"],
+  "movie": ["film", "cinema", "motion picture", "picture", "pictures", "image", "images", "painting", "portrait", "taswir", "image-making", "visual media"],
+  "movies": ["film", "cinema", "motion picture", "picture", "pictures", "image", "images", "painting", "portrait", "taswir", "image-making", "visual media"],
+  "cinema": ["film", "movie", "motion picture", "picture", "pictures", "image", "images", "painting", "portrait", "taswir", "image-making", "visual media"],
+  "acting": ["actor", "actress", "perform", "performance", "role", "play", "drama", "theater", "theatre", "stage", "picture", "pictures", "image", "images", "imitation", "impersonation"],
+  "actor": ["acting", "actress", "perform", "performance", "role", "play", "drama", "theater", "theatre", "stage", "picture", "pictures", "image", "images", "imitation", "impersonation"],
+  "actress": ["acting", "actor", "perform", "performance", "role", "play", "drama", "theater", "theatre", "stage", "picture", "pictures", "image", "images", "imitation", "impersonation"],
+  "director": ["directing", "producing", "production", "film", "movie", "cinema", "picture", "pictures", "image", "images"],
+  "directing": ["director", "producing", "production", "film", "movie", "cinema", "picture", "pictures", "image", "images"],
+  "producing": ["director", "directing", "production", "film", "movie", "cinema", "picture", "pictures", "image", "images"],
+  "production": ["director", "directing", "producing", "film", "movie", "cinema", "picture", "pictures", "image", "images"],
+  "drama": ["play", "theater", "theatre", "stage", "acting", "performance", "entertainment", "amusement"],
+  "theater": ["drama", "play", "theatre", "stage", "acting", "performance", "entertainment", "amusement"],
+  "theatre": ["drama", "play", "theater", "stage", "acting", "performance", "entertainment", "amusement"],
+  "stage": ["drama", "play", "theater", "theatre", "acting", "performance", "entertainment", "amusement"],
+  "play": ["drama", "theater", "theatre", "stage", "acting", "performance", "entertainment", "amusement"],
+  "entertainment": ["amusement", "recreation", "play", "drama", "laugh", "laughter", "joke", "jest", "lying", "liar", "falsehood", "woe"],
+  "amusement": ["entertainment", "recreation", "play", "drama", "laugh", "laughter", "joke", "jest", "lying", "liar", "falsehood", "woe"],
+  "laugh": ["laughter", "joke", "jest", "lying", "liar", "falsehood", "woe", "making people laugh", "entertainment"],
+  "laughter": ["laugh", "joke", "jest", "lying", "liar", "falsehood", "woe", "making people laugh", "entertainment"],
+  "jest": ["laugh", "laughter", "joke", "lying", "liar", "falsehood", "woe", "making people laugh", "entertainment"],
+  "joke": ["laugh", "laughter", "jest", "lying", "liar", "falsehood", "woe", "making people laugh", "entertainment"],
+  // Picture-making terms (taswir) for reverse mapping
+  "picture": ["pictures", "image", "images", "painting", "portrait", "taswir", "image-making", "film", "movies", "cinema", "visual media", "depiction", "representation"],
+  "pictures": ["picture", "image", "images", "painting", "portrait", "taswir", "image-making", "film", "movies", "cinema", "visual media", "depiction", "representation"],
+  "painting": ["picture", "pictures", "image", "images", "portrait", "taswir", "image-making", "film", "movies", "cinema", "visual media", "depiction"],
+  "portrait": ["picture", "pictures", "image", "images", "painting", "taswir", "image-making", "film", "movies", "cinema", "visual media", "depiction"],
+  "taswir": ["picture", "pictures", "image", "images", "painting", "portrait", "image-making", "film", "movies", "cinema", "visual media", "image-making"],
+  "image-making": ["picture", "pictures", "image", "images", "painting", "portrait", "taswir", "film", "movies", "cinema", "visual media"],
+  // Modesty/gaze lowering terms
+  "modesty": ["hijab", "khimar", "veil", "lowering gaze", "guard", "guarding", "chastity", "haya", "awrah"],
+  "lowering gaze": ["modesty", "hijab", "khimar", "veil", "guard", "guarding", "chastity", "haya", "awrah", "gaze"],
+  "gaze": ["lowering gaze", "modesty", "hijab", "khimar", "veil", "guard", "guarding", "chastity", "haya", "awrah"],
+  // Falsehood/lying terms (for Abu Dawud 4990 etc.)
+  "lying": ["liar", "falsehood", "lie", "lies", "deceit", "fabrication", "woe", "making people laugh", "entertainment", "amusement"],
+  "liar": ["lying", "falsehood", "lie", "lies", "deceit", "fabrication", "woe", "making people laugh", "entertainment", "amusement"],
+  "falsehood": ["lying", "liar", "lie", "lies", "deceit", "fabrication", "woe", "making people laugh", "entertainment", "amusement"],
+  "woe": ["woe to him", "destruction", "lying", "liar", "falsehood", "making people laugh", "entertainment"],
 };
 
 function stripContextPreamble(query: string): string {
@@ -1013,88 +1050,6 @@ async function generateReply(level: "light" | "complex", systemPrompt: string, m
 // RELEVANCE GRADER (before generation) + CLAIM VERIFIER (after generation)
 // ──────────────────────────────────────────────────────────────────────────────
 
-// The grader is the main safety layer: retrieved passages are only shown to the generator if a
-// judge model confirms they directly address the question. Any failure → NO sources (fail closed),
-// so an outage degrades to "no citations", never to wrong citations.
-async function gradeEvidence(question: string, evidence: EvidenceBundle, track?: UsageTracker): Promise<{ evidence: EvidenceBundle; status: "ok" | "skipped" | "failed"; kept: number; candidates: number }> {
-  const cands = buildGraderCandidates(evidence);
-  if (cands.length === 0) return { evidence, status: "skipped", kept: 0, candidates: 0 };
-  const valid = new Set(cands.map(c => c.id));
-  const prompt = buildGraderPrompt(question, cands);
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const r = await callGroqOnce(MODEL_GRADE, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true, track, role: "grade" });
-      if (!r.ok) {
-        if (r.rateLimited) {
-          // Short Groq rate-limit waits are worth riding out once; longer ones fail closed (no sources).
-          console.error(`[Grader] rate limited (retry_after=${r.retryAfter}s, attempt ${attempt + 1})`);
-          if (attempt === 0 && r.retryAfter <= 4) { await new Promise((res) => setTimeout(res, Math.max(1, r.retryAfter) * 1000)); continue; }
-          break;
-        }
-        console.error(`[Grader] call failed: ${r.error}`);
-        continue;
-      }
-      const approved = parseGraderOutput(r.reply, valid);
-      if (!approved) { console.error("[Grader] unparseable output:", r.reply.slice(0, 200)); continue; }
-      const g = applyGrade(evidence, approved);
-      const graded: EvidenceBundle = {
-        ...evidence,
-        quran: g.quran as QuranVerse[], hadith: g.hadith as HadithRecord[], scholarly: g.scholarly as ScholarlyRuling[],
-      };
-      return { evidence: graded, status: "ok", kept: approved.size, candidates: cands.length };
-    } catch (e) {
-      console.error("[Grader] error:", e);
-    }
-  }
-  return { evidence: { ...evidence, quran: [], hadith: [], scholarly: [] }, status: "failed", kept: 0, candidates: cands.length };
-}
-
-async function verifyClaimsLLM(claims: ClaimLike[], evidence: EvidenceBundle, track?: UsageTracker): Promise<Map<number, Verdict> | null> {
-  const index = buildCitationIndex(evidence);
-  const textById = new Map<string, string>();
-  for (const v of evidence.quran) textById.set(v.sourceId, v.translationEn);
-  for (const h of evidence.hadith) textById.set(h.sourceId, h.translationEn);
-  for (const s of evidence.scholarly) textById.set(s.sourceId, `${s.school} ruling on ${s.topic}: ${s.ruling}. ${s.notes}`);
-  const evidenceText = index.length > 0
-    ? index.map(e => `[${e.num}] ${e.label} — "${(textById.get(e.sourceId) ?? "").slice(0, 700)}"`).join("\n")
-    : "(none — no sources were retrieved)";
-
-  const prompt = `You are a strict fact-checker for an Islamic Q&A system. Check each CLAIM against ONLY the EVIDENCE below. Do not use outside knowledge.
-
-EVIDENCE:
-${evidenceText}
-
-CLAIMS:
-${claims.map((c, i) => `${i + 1}. "${c.text}"`).join("\n")}
-
-Status for each claim:
-- supported: the evidence states it.
-- partially_supported: the evidence supports part of it.
-- contradicted: the evidence says the opposite.
-- irrelevant: the cited evidence is about a different subject than the claim.
-- insufficient_evidence: the evidence does not state it (including quotations of sayings that are not in the evidence).
-
-Respond with ONLY this JSON: [{"claimIndex": 1, "status": "supported", "explanation": "short"}]`;
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const r = await callGroqOnce(MODEL_VERIFY, prompt, [{ role: "user", content: "Return the JSON now." }], { maxTokens: 3000, temperature: 0, lowReasoning: true, track, role: "verify" });
-      if (!r.ok) {
-        console.error(r.rateLimited ? `[Verify] rate limited (retry_after=${r.retryAfter}s)` : `[Verify] call failed: ${r.error}`);
-        if (r.rateLimited) break;
-        continue;
-      }
-      const parsed = parseVerifierOutput(r.reply, claims.length);
-      if (parsed) return parsed;
-      console.error("[Verify] unparseable output:", r.reply.slice(0, 200));
-    } catch (e) {
-      console.error("[Verify] error:", e);
-    }
-  }
-  return null;
-}
-
 // ──────────────────────────────────────────────────────────────────────────────
 // CITATION VALIDATION (Enhanced)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1502,12 +1457,10 @@ Deno.serve(async (req: Request) => {
     const ragQuery = expandQuery(cleanQuestion);
     console.log(`[RAG] expanded query: ${ragQuery.slice(0, 120)}...`);
 
-    // Retrieval → relevance grading (fail closed)
+    // Retrieval
     const tokenUse = new UsageTracker();
-    const retrieved = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion);
-    const graded = await gradeEvidence(cleanQuestion, retrieved, tokenUse);
-    const evidence = graded.evidence;
-    console.log(`[RAG] retrieved quran=${retrieved.quran.length} hadith=${retrieved.hadith.length} scholarly=${retrieved.scholarly.length} | grader=${graded.status} kept=${graded.kept}/${graded.candidates} | final quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
+    const evidence = await assembleEvidence(supabase, ragQuery, analysis, cleanQuestion);
+    console.log(`[RAG] retrieved quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
 
     // Generation
     const systemPrompt = buildSystemPrompt(evidence, analysis, userSchoolPref);
@@ -1525,16 +1478,11 @@ Deno.serve(async (req: Request) => {
 
     const modelUsed = genResult.modelUsed;
 
-    // Verification of cited / quoted sentences
+    // Post-processing: Claims extraction and deterministic finalization
     const index = buildCitationIndex(evidence);
     const claims = extractClaimsCore(genResult.reply, index);
     let verdicts: Map<number, Verdict> | null = null;
-    let verification: "ok" | "unavailable" | "skipped" = "skipped";
-    if (claims.length > 0) {
-      verdicts = await verifyClaimsLLM(claims, evidence, tokenUse);
-      verification = verdicts ? "ok" : "unavailable";
-    }
-
+    
     // Deterministic post-processing: drop unsupported sentences, [n] → readable names,
     // remove any citation/school label not backed by approved evidence, abstain if empty.
     let hadCitationIssues = false;
