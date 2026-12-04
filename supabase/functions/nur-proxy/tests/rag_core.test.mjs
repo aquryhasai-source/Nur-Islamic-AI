@@ -301,3 +301,44 @@ test("labels: removeSentences keeps a label when part of its paragraph survives,
   assert.equal(removeSentences(t, new Set([idx("One.")])), "Intro.\n\n## Part A\n\nTwo.\n\n## Part B\n\nThree.\n\nClosing.");
   assert.equal(removeSentences(t, new Set([idx("Three.")])), "Intro.\n\n## Part A\n\nOne. Two.\n\nClosing.");
 });
+
+// ── Fallback labels (model wrote a long answer without labels) ────────────────
+import { addFallbackLabels } from "../rag_core.ts";
+
+const LONG_UNLABELLED = [
+  "Assalamu Alaikum. It is good that you want to understand tawakkul, the teaching of placing one's reliance wholly on Allah.",
+  "In the Qur'an a believer is described as one who is certain of what Allah has revealed and of the Hereafter, and this certainty is the foundation of reliance on Allah [Al-Baqarah 2:4]. When a person trusts that the decree is perfect, the heart rests.",
+  "The Prophet ﷺ said that trust was preserved in the roots of the hearts of men, and warned that it will fade, leaving only faint traces [Tirmidhi #2179]. This hadith reminds us that keeping tawakkul is an ongoing task for the heart.",
+  "To nurture tawakkul, scholars advise renewing one's intention, seeking Allah's help in all matters, and taking lawful means while trusting the outcome to Him. A knowledgeable scholar can guide you in applying this to your own circumstances.",
+  "Feel free to ask any further questions. Allahu A'lam.",
+].join("\n\n");
+
+test("fallback labels: a long unlabelled answer gets labels by the kind of source each part cites", () => {
+  const out = addFallbackLabels(LONG_UNLABELLED);
+  const heads = out.split("\n").filter(l => l.startsWith("## "));
+  assert.deepEqual(heads, ["## What the Qur'an says", "## What the Hadith says", "## In practice"]);
+  assert.ok(out.startsWith("Assalamu Alaikum."), "opening is never labelled");
+  assert.ok(/In practice\n\nTo nurture/.test(out));
+  assert.ok(out.endsWith("Feel free to ask any further questions. Allahu A'lam."), "closing is never labelled");
+});
+
+test("fallback labels: finalizeAnswer adds them, and the output is stable when run again", () => {
+  const ev = { quran: [{ sourceId: "quran:2:4", surah: 2, ayah: 4, surahName: "Al-Baqarah", translationEn: "x" }], hadith: [{ sourceId: "hadith:tirmidhi:2179", collection: "tirmidhi", collectionLabel: "Tirmidhi", number: 2179, translationEn: "y" }], scholarly: [] };
+  const idx = buildCitationIndex(ev);
+  const raw = LONG_UNLABELLED.replace("[Al-Baqarah 2:4]", `[${idx.find(e => e.sourceType === "quran").num}]`).replace("[Tirmidhi #2179]", `[${idx.find(e => e.sourceType === "hadith").num}]`);
+  const r = finalizeAnswer({ raw, evidence: ev, claims: extractClaimsCore(raw, idx), verdicts: null });
+  assert.match(r.text, /## What the Qur'an says/);
+  assert.match(r.text, /## What the Hadith says/);
+  assert.equal(addFallbackLabels(r.text, idx), r.text);
+});
+
+test("fallback labels: short, non-English, single-source or already-labelled answers are left alone", () => {
+  const short = "Assalamu Alaikum. Yes [Al-Baqarah 2:4].\n\nIt is good.\n\nAllahu A'lam.";
+  assert.equal(addFallbackLabels(short), short);
+  const labelled = LONG_UNLABELLED.replace("\n\nIn the Qur'an", "\n\n## Our label\n\nIn the Qur'an");
+  assert.equal(addFallbackLabels(labelled), labelled);
+  const oneKind = LONG_UNLABELLED.replace("[Tirmidhi #2179]", "[Al-Baqarah 2:5]").replace(/To nurture[^\n]+/, "This verse also speaks of firm belief in what is unseen and in the promise of Allah [Al-Baqarah 2:3]. It ties reliance to certainty.");
+  assert.equal(addFallbackLabels(oneKind), oneKind);
+  const urdu = "السلام علیکم۔ توکل کا مطلب اللہ پر بھروسہ ہے۔\n\n" + "قرآن میں مومن کی صفت بیان ہوئی ہے کہ وہ آخرت پر یقین رکھتا ہے اور اسی یقین سے اللہ پر بھروسہ پیدا ہوتا ہے [Al-Baqarah 2:4]۔ ".repeat(2) + "\n\n" + "نبی ﷺ نے فرمایا کہ امانت لوگوں کے دلوں کی جڑ میں اتری تھی اور پھر آہستہ آہستہ کم ہو جائے گی [Tirmidhi #2179]۔ ".repeat(2) + "\n\nعملی طور پر نیت کی تجدید کریں اور جائز اسباب اختیار کریں۔ کسی عالم سے رہنمائی لیں۔\n\nاللہ اعلم۔";
+  assert.equal(addFallbackLabels(urdu), urdu);
+});

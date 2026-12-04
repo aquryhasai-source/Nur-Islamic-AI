@@ -286,6 +286,70 @@ export function sectionLabel(line: string): string | null {
  * and remove labels that no longer head any text (e.g. after their section was removed by validation).
  * Text without labels is returned unchanged apart from collapsing 3+ blank lines.
  */
+// Fallback when the model wrote a long answer without labels: label each body paragraph by the kind of
+// source it cites. The opening paragraph, the closing line and the school note are never labelled, a
+// label is only added where the kind of source changes, and it only runs on English answers with at
+// least two distinct parts (the labels are fixed English phrases).
+const QURAN_REF = /\[[^\]\n]*?\b\d{1,3}:\d{1,3}\b[^\]\n]*\]/;
+const HADITH_REF = /\[(?:Sahih\s+)?(?:Bukhari|Muslim|Abu\s+Dawud|Tirmidhi|Jami[^\]\n]{0,20}|An-Nasai|Nasai|Ibn\s+Majah|Muwatta|Malik|Ahmad|Riyad)[^\]\n]*\]/i;
+const SCHOLAR_REF = /\[(?:Hanafi|Maliki|Shafi['’]?i|Hanbali|Consensus|Difference|Comparative)\s*:[^\]\n]*\]/i;
+const FALLBACK_LABEL = {
+  quran: "What the Qur'an says",
+  hadith: "What the Hadith says",
+  both: "From the Qur'an and Sunnah",
+  scholarly: "What scholars say",
+  practice: "In practice",
+} as const;
+
+function looksEnglish(text: string): boolean {
+  const plain = text.replace(/\[[^\]]*\]/g, " ");
+  const letters = plain.match(/\p{L}/gu) ?? [];
+  if (letters.length < 200) return false;
+  const latin = letters.filter(c => /[A-Za-z]/.test(c)).length;
+  if (latin / letters.length < 0.9) return false;
+  const words = plain.toLowerCase().match(/[a-z']+/g) ?? [];
+  const common = words.filter(w => /^(the|and|of|to|is|in|that|a|for|with|this|it|as)$/.test(w)).length;
+  return words.length > 0 && common / words.length >= 0.12;
+}
+
+export function addFallbackLabels(text: string, index: CitationEntry[] = []): string {
+  if (text.split("\n").some(l => sectionLabel(l) !== null)) return text;
+  const paras = text.split(/\n[ \t]*\n/).map(p => p.trim()).filter(Boolean);
+  if (paras.length < 4 || !looksEnglish(text)) return text;
+
+  const kindOf = (p: string): keyof typeof FALLBACK_LABEL | null => {
+    let q = QURAN_REF.test(p), h = HADITH_REF.test(p), s = SCHOLAR_REF.test(p);
+    for (const e of index) {
+      if (!p.includes(`[${e.label}]`)) continue;
+      if (e.sourceType === "quran") q = true; else if (e.sourceType === "hadith") h = true; else s = true;
+    }
+    if (s) return "scholarly";
+    if (q && h) return "both";
+    return q ? "quran" : h ? "hadith" : null;
+  };
+  const isClosing = (p: string, i: number) =>
+    i === paras.length - 1 && (/Allahu A['’]lam/i.test(p) || splitSentences(p).sentences.length <= 2);
+  const isNote = (p: string) => p.startsWith(SCHOOL_NOTE.slice(0, 20));
+
+  const kinds = paras.map((p, i) => (i === 0 || isNote(p) || isClosing(p, i)) ? null : kindOf(p));
+  const lastCited = kinds.reduce((last, k, i) => k ? i : last, -1);
+  const labels: (string | null)[] = paras.map(() => null);
+  const used = new Set<string>();
+  let prev: string | null = null;
+  for (let i = 1; i < paras.length; i++) {
+    const p = paras[i];
+    if (isNote(p) || isClosing(p, i)) continue;
+    const k = kinds[i];
+    // An uncited paragraph continues the section above it, unless it comes after every cited one:
+    // then it is the practical takeaway.
+    const label = k ? FALLBACK_LABEL[k] : (lastCited >= 0 && i > lastCited) ? FALLBACK_LABEL.practice : null;
+    if (label && label !== prev && !used.has(label) && used.size < 4) { labels[i] = label; used.add(label); }
+    if (label) prev = label;
+  }
+  if (used.size < 2) return text;
+  return paras.map((p, i) => labels[i] ? `## ${labels[i]}\n\n${p}` : p).join("\n\n");
+}
+
 export function tidySections(text: string): string {
   const lines = text.split("\n");
   if (!lines.some(l => sectionLabel(l) !== null)) return text.replace(/\n{3,}/g, "\n\n");
@@ -449,6 +513,7 @@ export function finalizeAnswer(opts: {
   if (schoolLabelDropped && sch.removed === 0) text = appendSchoolNote(text);
 
   text = tidySections(text);
+  text = addFallbackLabels(text, index);
 
   let abstained = false;
   const bare = text.split("\n").filter(l => sectionLabel(l) === null).join("\n")
