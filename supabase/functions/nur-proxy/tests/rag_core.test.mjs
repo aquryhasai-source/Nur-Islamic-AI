@@ -231,3 +231,73 @@ test("topic matching ranks by keyword hits so specific topics win the fetch cap"
   const keys = matchTopicsWB("is a guard dog pet allowed, show mercy", topics).map(t => t.key);
   assert.deepEqual(keys, ["animals", "kindness"]);
 });
+
+// ── Section labels ────────────────────────────────────────────────────────────
+import { tidySections, sectionLabel } from "../rag_core.ts";
+
+test("labels: a '## Label' or '**Label**' line is its own sentence and the split round-trips", () => {
+  const t = "Assalamu Alaikum. Good question.\n\n## What the Hadith says\nKeeping a dog loses reward [1]. More here.\n\n**In practice**\nGuard dogs differ.\n\nAllahu A'lam.";
+  const { sentences, seps } = splitSentences(t);
+  assert.ok(sentences.includes("## What the Hadith says"));
+  assert.ok(sentences.includes("**In practice**"));
+  assert.equal(sentences.map((s, i) => s + seps[i]).join(""), t);
+});
+
+test("labels: inline bold at the start of a sentence is not treated as a label", () => {
+  assert.equal(sectionLabel("**Note** that this applies to all."), null);
+  assert.equal(splitSentences("**Note** that this applies. Then more.").sentences.length, 2);
+});
+
+test("labels: tidySections normalises label forms and spacing", () => {
+  const t = "Opening line.\n### What the Qur'an says:\nText one.\n**Where scholars differ**\nText two [Sahih Muslim #1572].";
+  assert.equal(tidySections(t), "Opening line.\n\n## What the Qur'an says\n\nText one.\n\n## Where scholars differ\n\nText two [Sahih Muslim #1572].");
+});
+
+test("labels: a label with no text under it is removed (before another label or the closing line)", () => {
+  const t = "Opening.\n\n## Empty part\n\n## Real part\n\nBody text.\n\n## Dangling\n\nAllahu A'lam.";
+  assert.equal(tidySections(t), "Opening.\n\n## Real part\n\nBody text.\n\nAllahu A'lam.");
+});
+
+test("labels: answers without labels are unchanged", () => {
+  const t = "Paragraph one.\n\nParagraph two. Allahu A'lam.";
+  assert.equal(tidySections(t), t);
+});
+
+test("labels: finalizeAnswer keeps a label with a supported section and drops one whose section was removed", () => {
+  const raw = [
+    "Assalamu Alaikum. It's good to ask before getting a dog.",
+    "",
+    "## What the Hadith says",
+    "",
+    "The Prophet ﷺ said that whoever keeps a dog other than for hunting or herding loses a qirat [2].",
+    "",
+    "## An unsupported part",
+    "",
+    "This sentence leans on a source that does not exist [9].",
+    "",
+    "Feel free to ask more. Allahu A'lam.",
+  ].join("\n");
+  const idx = buildCitationIndex(dogEv);
+  const r = finalizeAnswer({ raw, evidence: dogEv, claims: extractClaimsCore(raw, idx), verdicts: null });
+  assert.match(r.text, /## What the Hadith says\n\nThe Prophet/);
+  assert.ok(!r.text.includes("An unsupported part"), r.text);
+  assert.match(r.text, /\[Sahih Bukhari #5483\]/);
+  assert.ok(r.text.trim().endsWith("Allahu A'lam."));
+  assert.equal(r.abstained, false);
+});
+
+test("labels: labels alone never count as an answer (still abstains)", () => {
+  const raw = "## What the Hadith says\n\nUnsupported claim here [9].\n\nAllahu A'lam.";
+  const idx = buildCitationIndex(dogEv);
+  const r = finalizeAnswer({ raw, evidence: dogEv, claims: extractClaimsCore(raw, idx), verdicts: null });
+  assert.equal(r.abstained, true);
+  assert.equal(r.text, ABSTAIN_TEXT);
+});
+
+test("labels: removeSentences keeps a label when part of its paragraph survives, drops it when none does", () => {
+  const t = "Intro.\n\n## Part A\n\nOne. Two.\n\n## Part B\n\nThree.\n\nClosing.";
+  const { sentences } = splitSentences(t);
+  const idx = s => sentences.indexOf(s);
+  assert.equal(removeSentences(t, new Set([idx("One.")])), "Intro.\n\n## Part A\n\nTwo.\n\n## Part B\n\nThree.\n\nClosing.");
+  assert.equal(removeSentences(t, new Set([idx("Three.")])), "Intro.\n\n## Part A\n\nOne. Two.\n\nClosing.");
+});

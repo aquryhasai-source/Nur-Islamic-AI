@@ -1043,6 +1043,7 @@ RESPONSE STYLE:
 - For personal rulings, advise consulting a qualified scholar.
 - Match user's language.
 - 2-4 focused paragraphs.
+- SECTION LABELS: if the answer has three or more paragraphs, put a short label on its own line above each main part, written as "## Label" (2 to 5 words, in the user's language, no citations, no ending punctuation), with a blank line before and after it. Good labels name what the part covers, for example "## What the Qur'an says", "## What the Hadith says", "## Where scholars differ", "## In practice". Do not label the opening sentence or the closing line, use at most 4 labels, and never put a school's name in a label unless that school's ruling is listed above. Short answers of one or two paragraphs get no labels.
 - Close with one short, warm sentence inviting them to ask more, then end with: Allahu A'lam. (If the person expressed hopelessness or thoughts of self-harm, end with a caring line instead of "Allahu A'lam".)`;
 }
 
