@@ -223,3 +223,17 @@ html.nur-dark{--mapBg:#08123A;--land:rgba(255,255,255,.1);--coast:rgba(255,255,2
 .city-nm{color:var(--text);font-weight:700;white-space:nowrap}
 .city-sub{color:var(--dim);font-size:.92em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .city-empty{padding:10px;color:var(--dim);font-size:calc(12.5px * var(--ts,1))}
+
+/* ── Landing page enhancements ──────────────────────────────────────────── */
+.nur-lcard{box-shadow:0 10px 28px color-mix(in srgb,var(--sh) 22%,transparent);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease,background .18s ease}
+.nur-lcard-link:hover{transform:translateY(-2px);border-color:var(--line)!important;background:var(--panel2)!important;box-shadow:0 14px 34px color-mix(in srgb,var(--sh) 32%,transparent)}
+.nur-lband{background:color-mix(in srgb,var(--panel) 55%,transparent);border-top:1px solid var(--lineSoft);border-bottom:1px solid var(--lineSoft)}
+@media (max-width:720px){.nur-lnav{display:none!important}}
+@keyframes nurSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes nurSpinRev{from{transform:rotate(360deg)}to{transform:rotate(0deg)}}
+@keyframes nurFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.nur-spin{transform-origin:center;animation:nurSpin 52s linear infinite}
+.nur-spin-rev{transform-origin:center;animation:nurSpinRev 74s linear infinite}
+.nur-float-a{animation:nurFloat 6s ease-in-out infinite}
+.nur-float-b{animation:nurFloat 7.5s ease-in-out .9s infinite}
+@media (prefers-reduced-motion:reduce){.nur-spin,.nur-spin-rev,.nur-float-a,.nur-float-b{animation:none!important}}
