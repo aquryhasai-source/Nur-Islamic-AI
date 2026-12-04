@@ -3,6 +3,13 @@ import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
 import { getSessions, deleteSession, clearAllSessions, shareOrDownloadBackup, importBackupJSON } from "./utils.js";
 
+// Previews show answers as plain text: section labels ("## What the Hadith says") and **bold** markers are dropped
+const plainPreview = (t) => (t || "")
+  .replace(/^[ \t]*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, "$1:")
+  .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+  .replace(/\n{2,}/g, "\n")
+  .trim();
+
 function timeAgo(ts) {
   const diff = Date.now() - ts;
   const mins = Math.floor(diff / 60000);
@@ -204,7 +211,7 @@ export default function RecentPage({ onBack, onOpenSidebar, onContinue, lightMod
                     <div style={{ display:"flex", flexDirection:"column", gap:"14px", padding:"22px 26px 26px" }}>
                       {msgs.slice(0, 8).map((m, i) => {
                         const u = m.role === "user";
-                        const t = m.display || m.content || "";
+                        const t = plainPreview(m.display || m.content);
                         return (
                           <div key={i} style={{ alignSelf: u ? "flex-end" : "flex-start", maxWidth:"82%", padding:"11px 16px 12px", border:"1px solid var(--line)", borderRadius: u ? "16px 4px 16px 16px" : "4px 16px 16px 16px", background: u ? "var(--chip)" : "var(--panel)" }}>
                             <div style={{ marginBottom:"4px", fontSize:`${10*ts}px`, fontWeight:700, letterSpacing:"1.2px", color: u ? "var(--gold)" : "var(--dim)" }}>{u ? "YOU" : "NŪR"}</div>
@@ -364,8 +371,8 @@ export default function RecentPage({ onBack, onOpenSidebar, onContinue, lightMod
                           {msg.role === "user" ? "You" : "NŪR"}
                         </div>
                         <div style={{ color:textClr, fontSize:`${12 * textSize}px`, lineHeight:1.6 }}>
-                          {(msg.display || msg.content || "").slice(0, 200)}
-                          {(msg.display || msg.content || "").length > 200 ? "…" : ""}
+                          {plainPreview(msg.display || msg.content).slice(0, 200)}
+                          {plainPreview(msg.display || msg.content).length > 200 ? "…" : ""}
                         </div>
                       </div>
                     ))}

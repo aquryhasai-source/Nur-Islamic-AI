@@ -142,8 +142,13 @@ export function buildCitationIndex(ev: EvidenceLike): CitationEntry[] {
 // Sentences (shared by claim extraction and removal so indexes always agree)
 // ──────────────────────────────────────────────────────────────────────────────
 
+// A sentence ends at . ! ? followed by whitespace, or at the line break after a section label
+// ("## Label" or a line that is only "**Label**"), so a label is always its own unit: dropping the
+// sentence after it never takes the label with it, and dropping a label never takes its section.
+const SENTENCE_BREAK = /((?<=[.!?])\s+|(?<=^(?:#{1,3} [^\n]+|\*\*[^\n*]{1,80}\*\*))[ \t]*\n\s*)/m;
+
 export function splitSentences(text: string): { sentences: string[]; seps: string[] } {
-  const parts = text.split(/(?<=[.!?])(\s+)/);
+  const parts = text.split(SENTENCE_BREAK);
   const sentences: string[] = [];
   const seps: string[] = [];
   for (let i = 0; i < parts.length; i += 2) {
@@ -153,9 +158,28 @@ export function splitSentences(text: string): { sentences: string[]; seps: strin
   return { sentences, seps };
 }
 
+// A section label goes with the paragraph directly under it: when every sentence of that paragraph is
+// dropped, the label is dropped too, so it never ends up sitting on top of the next, unrelated paragraph.
+function withOrphanLabels(sentences: string[], seps: string[], drop: Set<number>): Set<number> {
+  const out = new Set(drop);
+  for (let i = 0; i < sentences.length; i++) {
+    if (out.has(i) || sectionLabel(sentences[i]) === null) continue;
+    let any = false, allDropped = true;
+    for (let j = i + 1; j < sentences.length; j++) {
+      if (sectionLabel(sentences[j]) !== null) break;
+      any = true;
+      if (!out.has(j)) { allDropped = false; break; }
+      if (/\n[ \t]*\n/.test(seps[j])) break; // end of the paragraph under the label
+    }
+    if (any && allDropped) out.add(i);
+  }
+  return out;
+}
+
 export function removeSentences(text: string, drop: Set<number>): string {
   if (drop.size === 0) return text;
   const { sentences, seps } = splitSentences(text);
+  drop = withOrphanLabels(sentences, seps, drop);
   let out = "";
   let pendingSep = "";
   for (let i = 0; i < sentences.length; i++) {
@@ -240,6 +264,46 @@ export function appendSchoolNote(text: string): string {
   out = `${out}${out ? "\n\n" : ""}${SCHOOL_NOTE}`;
   if (hadClosing) out += " Allahu A'lam.";
   return out;
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Section labels: one "## Label" form, never a label left without its section
+// ──────────────────────────────────────────────────────────────────────────────
+
+const LABEL_LINE = /^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*([^\n*]{1,80})\*\*)\s*:?\s*$/;
+const CLOSING_ONLY = /^\s*Allahu A['’]lam\.?\s*$/i;
+
+/** The label text if `line` is a section label ("## Label", "### Label:" or a line that is only "**Label**"), else null. */
+export function sectionLabel(line: string): string | null {
+  const m = LABEL_LINE.exec(line);
+  if (!m) return null;
+  const label = (m[1] ?? m[2] ?? "").replace(/\[[^\]]*\]/g, "").replace(/[*#:]+$/g, "").trim();
+  return label.length > 0 && label.length <= 80 ? label : null;
+}
+
+/**
+ * Normalise section labels to "## Label" on their own line with a blank line before and after,
+ * and remove labels that no longer head any text (e.g. after their section was removed by validation).
+ * Text without labels is returned unchanged apart from collapsing 3+ blank lines.
+ */
+export function tidySections(text: string): string {
+  const lines = text.split("\n");
+  if (!lines.some(l => sectionLabel(l) !== null)) return text.replace(/\n{3,}/g, "\n\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const label = sectionLabel(lines[i]);
+    if (label === null) { out.push(lines[i]); continue; }
+    // Keep the label only if real text follows before the next label (the closing line alone doesn't count).
+    let hasBody = false;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (sectionLabel(lines[j]) !== null) break;
+      const t = lines[j].trim();
+      if (t && !CLOSING_ONLY.test(t) && !t.startsWith(SCHOOL_NOTE.slice(0, 20))) { hasBody = true; break; }
+    }
+    if (!hasBody) continue;
+    out.push("", `## ${label}`, "");
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -384,8 +448,11 @@ export function finalizeAnswer(opts: {
   text = sch.text;
   if (schoolLabelDropped && sch.removed === 0) text = appendSchoolNote(text);
 
+  text = tidySections(text);
+
   let abstained = false;
-  const bare = text.replace(SCHOOL_NOTE, "").replace(/Allahu A['’]lam\.?/gi, "").replace(/\[[^\]]*\]/g, "").trim();
+  const bare = text.split("\n").filter(l => sectionLabel(l) === null).join("\n")
+    .replace(SCHOOL_NOTE, "").replace(/Allahu A['’]lam\.?/gi, "").replace(/\[[^\]]*\]/g, "").trim();
   if (bare.length < 50) {
     abstained = true;
     text = ABSTAIN_TEXT;

@@ -125,6 +125,22 @@ function LockedBanner({ navigateTo, lightMode, textSize = 1 }) {
 // Citation chips inside an answer (updated for v3 structured citations)
 const CITE_STYLE = { display:"inline-block", margin:"1px 2px", padding:"1px 9px", borderRadius:"8px", border:"1px solid var(--line)", background:"var(--chip)", color:"var(--gold)", fontWeight:700, fontSize:"0.88em", cursor:"pointer", lineHeight:1.5 };
 
+// "## Label", "### Label" or a line that is only "**Label**" → the label text; anything else → null
+const SECTION_LABEL_LINE = /^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*([^\n*]{1,80})\*\*)\s*:?\s*$/;
+const sectionLabelOf = (line) => {
+  const m = SECTION_LABEL_LINE.exec(line || "");
+  if (!m) return null;
+  const label = (m[1] ?? m[2] ?? "").replace(/[*#:]+$/g, "").trim();
+  return label && label.length <= 80 ? label : null;
+};
+const SECTION_LABEL_STYLE = { fontFamily:"var(--font-head)", fontWeight:700, color:"var(--gold)", letterSpacing:".012em", lineHeight:1.3, marginBottom:"0.3em" };
+
+// Inline **bold** inside a line of plain text
+const withBold = (line) => {
+  if (!line.includes("**")) return line;
+  return line.split(/\*\*([^*\n]+)\*\*/g).map((seg, i) => i % 2 ? <strong key={i} style={{ fontWeight:700 }}>{seg}</strong> : seg);
+};
+
 const QURAN_CITATION  = /\[[^\]]*?(\d{1,3}):(\d{1,3})[^\]]*\]/g;
 const HADITH_CITATION = /\[((?:Sahih\s+)?(?:Bukhari|Muslim|Abu\s+Dawud|Tirmidhi|Jami'[^\]]{0,20}?|An-Nasai|Nasai|Ibn\s+Majah))\s*[,#]?\s*(?:Hadith\s+)?#?(\d{1,5})\]/gi;
 const SCHOLARLY_CITATION = /\[([A-Za-z]+):\s*([^\]]+)\]/gi;
@@ -439,7 +455,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
   const handleKeyDown = e => { if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } };
 
-  const renderMessage = (text) => {
+  const renderInline = (text, kp) => {
     const segments = [];
     let lastIndex  = 0;
     const combined = text;
@@ -464,13 +480,13 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
       if (match.index > cursor) {
         const before = combined.slice(cursor, match.index);
         before.split("\n").forEach((line, li, arr) => {
-          lines.push(<span key={`t-${match.index}-${li}`}>{line}</span>);
-          if (li < arr.length - 1) lines.push(<br key={`br-${match.index}-${li}`}/>);
+          lines.push(<span key={`${kp}t-${match.index}-${li}`}>{withBold(line)}</span>);
+          if (li < arr.length - 1) lines.push(<br key={`${kp}br-${match.index}-${li}`}/>);
         });
       }
       if (match.type === "quran") {
         lines.push(
-          <span key={`q-${match.index}`}
+          <span key={`${kp}q-${match.index}`}
             onClick={() => { onSwitchTab("quran"); onQuranSurah(match.surah, match.ayah); }}
             style={CITE_STYLE}
             title={`Open Surah ${match.surah} in Quran tab`}>
@@ -479,7 +495,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
         );
       } else {
         lines.push(
-          <span key={`h-${match.index}`}
+          <span key={`${kp}h-${match.index}`}
             onClick={() => {
               onSwitchTab("hadith");
               if (match.collection) onHadithNav({ collectionId: match.collection, number: match.number });
@@ -494,12 +510,44 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
     }
     if (cursor < combined.length) {
       combined.slice(cursor).split("\n").forEach((line, li, arr) => {
-        lines.push(<span key={`end-${li}`}>{line}</span>);
-        if (li < arr.length - 1) lines.push(<br key={`endbr-${li}`}/>);
+        lines.push(<span key={`${kp}end-${li}`}>{withBold(line)}</span>);
+        if (li < arr.length - 1) lines.push(<br key={`${kp}endbr-${li}`}/>);
       });
     }
 
-    return <div style={{ lineHeight:1.75, fontSize:`${14.5 * textSize}px` }}>{lines}</div>;
+    return lines;
+  };
+
+  // Answers with several parts carry short section labels on their own line ("## What the Hadith says").
+  // They render as small gold headings; everything else goes through the citation-aware inline renderer.
+  const renderMessage = (text) => {
+    const parts = [];
+    let buf = [];
+    const flush = () => {
+      const chunk = buf.join("\n").replace(/^\n+|\n+$/g, "");
+      if (chunk) parts.push({ type: "text", text: chunk });
+      buf = [];
+    };
+    for (const line of (text || "").split("\n")) {
+      const label = sectionLabelOf(line);
+      if (label) { flush(); parts.push({ type: "label", text: label }); }
+      else buf.push(line);
+    }
+    flush();
+
+    const base = { lineHeight:1.75, fontSize:`${14.5 * textSize}px` };
+    if (!parts.some(p => p.type === "label")) return <div style={base}>{renderInline(text || "", "")}</div>;
+    return (
+      <div style={base}>
+        {parts.map((p, i) => p.type === "label" ? (
+          <div key={`sec-${i}`} role="heading" aria-level={3} style={{ ...SECTION_LABEL_STYLE, fontSize:`${17.5 * textSize}px`, marginTop: i === 0 ? 0 : "0.95em" }}>
+            {p.text}
+          </div>
+        ) : (
+          <div key={`par-${i}`}>{renderInline(p.text, `p${i}-`)}</div>
+        ))}
+      </div>
+    );
   };
 
   // A question typed on the homepage arrives as /app?q=… — put it in the box (not sent, so the person can edit it first)
