@@ -3,13 +3,9 @@ import { PROXY_URL, KEYS, deviceHeaders } from "./utils.js";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
 
-// TODO: paste the new monthly-subscription checkout links here.
-//   RZ_URL -> Razorpay subscription link (₹99/month, India)
-//   LS_URL -> international subscription checkout ($2.99/month)
-// While a link is empty, the "Go Ad-Free" button is shown disabled ("Subscriptions opening soon"),
-// so nobody can be sent to the old one-time checkouts.
-const LS_URL = "";
-const RZ_URL = "";
+// Razorpay monthly subscription links (Domestic ₹99/mo & International $2.99/mo)
+const RZ_INTL_URL  = "https://rzp.io/rzp/H6s3Q15";
+const RZ_INDIA_URL = "https://rzp.io/rzp/ITRuZMm";
 
 const PIco = ({ d, size = 18, sw = 1.8 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d}/></svg>
@@ -72,9 +68,9 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
     }
   };
 
-  const payUrl  = isIndia ? RZ_URL  : LS_URL;
+  const payUrl  = isIndia ? RZ_INDIA_URL : RZ_INTL_URL;
   const price   = isIndia ? "₹99"   : "$2.99";
-  const payNote = isIndia ? "UPI · Cards · Net Banking · Wallets" : "Cards · PayPal · Worldwide";
+  const payNote = isIndia ? "UPI · Cards · Net Banking · Wallets" : "Cards · Worldwide";
   const payReady = !!payUrl;
   const ctaProps = payReady
     ? { href: payUrl, target: "_blank", rel: "noreferrer" }

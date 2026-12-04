@@ -1,5 +1,16 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import {
+  DEFAULT_PRO_PLANS,
+  SUBSCRIPTION_LIFECYCLE_STATUS,
+  buildSubscriptionUpdate,
+  extractCustomerEmail,
+  extractCustomerName,
+  getAllowedPlanIds,
+  parseCsvEnv,
+  validatePlanPayment,
+  verifySignature,
+} from "./subscription.ts";
 
 const RAZORPAY_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "";
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
@@ -11,14 +22,13 @@ const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const FROM_ADDRESS = Deno.env.get("RESEND_FROM_EMAIL") ?? "noreply@nurislamicai.app";
 const REPLY_TO = Deno.env.get("SUPPORT_REPLY_TO") ?? "support@nurislamicai.app";
 
-// Only THIS payment link (the ₹299 Pro link) may mint a licence. Other links
-// (e.g. the sadaqah/donation page) are ignored. Matching by id OR short URL
-// so a transcription slip in one does not silently stop licences.
-const PRO_LINK_IDS = (Deno.env.get("RZP_PRO_LINK_IDS") ?? "plink_Ss9d3OVxrLifU4")
-  .split(",").map((s) => s.trim()).filter(Boolean);
-const PRO_SHORT_URLS = (Deno.env.get("RZP_PRO_SHORT_URLS") ?? "https://rzp.io/rzp/RxurFTj")
-  .split(",").map((s) => s.trim()).filter(Boolean);
-const PRO_AMOUNT_PAISE = parseInt(Deno.env.get("RZP_PRO_AMOUNT_PAISE") ?? "29900", 10);
+// Allowed Razorpay Pro Subscription Plan IDs (India ₹99/mo + International $2.99/mo).
+const PRO_PLAN_IDS = getAllowedPlanIds(Deno.env.get("RZP_PRO_PLAN_IDS"));
+
+// Legacy one-time payment link allowlist (disabled by default; opt-in via env if needed).
+const PRO_LINK_IDS = parseCsvEnv(Deno.env.get("RZP_PRO_LINK_IDS"));
+const PRO_SHORT_URLS = parseCsvEnv(Deno.env.get("RZP_PRO_SHORT_URLS"));
+const PRO_AMOUNT_PAISE = parseInt(Deno.env.get("RZP_PRO_AMOUNT_PAISE") ?? "9900", 10);
 
 const J = { "Content-Type": "application/json" };
 const reply = (obj: unknown, status = 200) =>
@@ -26,28 +36,6 @@ const reply = (obj: unknown, status = 200) =>
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-
-function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const x = enc.encode(a), y = enc.encode(b);
-  if (x.length !== y.length) return false;
-  let d = 0;
-  for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
-  return d === 0;
-}
-
-async function verifySignature(body: string, signature: string): Promise<boolean> {
-  if (!RAZORPAY_WEBHOOK_SECRET || !signature) return false; // fail closed
-  try {
-    const key = await crypto.subtle.importKey(
-      "raw", new TextEncoder().encode(RAZORPAY_WEBHOOK_SECRET),
-      { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
-    );
-    const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
-    const hex = Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, "0")).join("");
-    return timingSafeEqual(hex, signature);
-  } catch { return false; }
-}
 
 function generateCode(): string {
   const uuid = crypto.randomUUID().replace(/-/g, "").toUpperCase();
@@ -80,7 +68,7 @@ function codeEmailHtml(code: string, name: string): string {
     </div>
     <div style="padding:32px;">
       <p style="color:rgba(255,255,255,0.7);font-size:15px;margin:0 0 8px;">As-salamu alaykum${n},</p>
-      <p style="color:rgba(255,255,255,0.6);font-size:14px;line-height:1.7;margin:0 0 28px;">Jazakallahu Khairan for supporting NŪR! Your Pro unlock code is ready.</p>
+      <p style="color:rgba(255,255,255,0.6);font-size:14px;line-height:1.7;margin:0 0 28px;">Jazakallahu Khairan for supporting NŪR! Your Pro subscription is active and your unlock code is ready.</p>
       <div style="background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.3);border-radius:14px;padding:24px;text-align:center;margin-bottom:28px;">
         <div style="color:rgba(201,168,76,0.5);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:12px;">Your Unlock Code</div>
         <div style="color:#c9a84c;font-size:26px;font-weight:700;letter-spacing:4px;font-family:monospace;">${esc(code)}</div>
@@ -102,13 +90,23 @@ function codeEmailHtml(code: string, name: string): string {
   </div></body></html>`;
 }
 
+async function deliverUnlockEmail(email: string, code: string, name: string, refId: string) {
+  try {
+    await sendEmail(email, "🌙 Your NŪR Pro Unlock Code", codeEmailHtml(code, name));
+  } catch (e) {
+    // Licence exists; the email did not go. Tell the owner so it can be sent manually. Don't 500 (would retry-spam).
+    console.error("email failed:", String(e));
+    await alertOwner("Unlock-code email failed", `Ref ${refId} for ${email}: licence created but the email could not be delivered. Send it manually. Code: ${code}`);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
   const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
   try {
     const rawBody = await req.text();
-    if (!(await verifySignature(rawBody, req.headers.get("X-Razorpay-Signature") ?? ""))) {
+    if (!(await verifySignature(rawBody, req.headers.get("X-Razorpay-Signature") ?? "", RAZORPAY_WEBHOOK_SECRET))) {
       console.error("Invalid Razorpay webhook signature");
       return reply({ error: "Invalid signature" }, 401);
     }
@@ -117,21 +115,141 @@ Deno.serve(async (req: Request) => {
     const event: string = payload.event;
     const payment = payload.payload?.payment?.entity;
     const paymentLink = payload.payload?.payment_link?.entity;
+    const subscription = payload.payload?.subscription?.entity;
     const refund = payload.payload?.refund?.entity;
 
-    // ── Refunds: revoke the licence minted by that payment ────────────────
+    // ── Refunds: revoke the licence minted by that payment / subscription ──
     if (event === "refund.processed" || event === "refund.created" || event === "payment.refunded") {
-      const pid = refund?.payment_id ?? payment?.id;
+      const pid: string | undefined = refund?.payment_id ?? payment?.id;
+      const subId: string | undefined = payment?.subscription_id ?? refund?.notes?.subscription_id;
+      const nowIso = new Date().toISOString();
+      let revoked = false;
+
       if (pid) {
         const { data } = await supabase.from("licenses")
-          .update({ revoked_at: new Date().toISOString() })
+          .update({ revoked_at: nowIso })
           .eq("stripe_payment_id", `rp_${pid}`).is("revoked_at", null).select("id");
-        if (data?.length) await alertOwner("Licence revoked after refund", `Payment ${pid} was refunded; its licence was revoked.`);
+        if (data?.length) revoked = true;
+      }
+
+      if (subId) {
+        const { data } = await supabase.from("licenses")
+          .update({ revoked_at: nowIso })
+          .eq("stripe_payment_id", `rp_sub_${subId}`).is("revoked_at", null).select("id");
+        if (data?.length) revoked = true;
+        await supabase.from("subscriptions")
+          .update({ status: "cancelled", updated_at: nowIso })
+          .eq("subscription_id", subId);
+      }
+
+      if (revoked) {
+        await alertOwner("Licence revoked after refund", `Payment ${pid ?? "?"}${subId ? ` (subscription ${subId})` : ""} was refunded; its licence was revoked.`);
+      } else if (pid) {
+        await alertOwner("Refund received — check subscription status", `Refund ${refund?.id ?? "?"} for payment ${pid} did not match a one-time licence directly. If this was a Pro subscription payment, verify cancellation in Razorpay.`);
       }
       return reply({ received: true, event });
     }
 
+    // ── Razorpay Subscriptions: activation & recurring charges ─────────────
+    if (event === "subscription.activated" || event === "subscription.charged") {
+      const subId: string | undefined = subscription?.id;
+      const planId: string | undefined = subscription?.plan_id;
+      if (!subId || !planId) {
+        console.error("Missing subscription id or plan_id in Razorpay payload");
+        return reply({ error: "Missing subscription data" }, 400);
+      }
+
+      const check = validatePlanPayment(planId, payment, PRO_PLAN_IDS);
+      if (!check.ok) {
+        console.warn("Subscription event ignored:", check.reason, subId, planId);
+        if (check.reason === "unknown_plan" || check.reason.startsWith("currency_") || check.reason.startsWith("amount_")) {
+          await alertOwner(
+            "Subscription received but no licence issued",
+            `Subscription ${subId} (plan ${planId}) failed validation (${check.reason}).`,
+          );
+        }
+        return reply({ received: true, ignored: check.reason });
+      }
+
+      const key = `rp_sub_${subId}`;
+      let { data: row } = await supabase.from("licenses")
+        .select("id, unlock_code, revoked_at, email")
+        .eq("stripe_payment_id", key).maybeSingle();
+
+      const email = extractCustomerEmail(payload);
+      const name = extractCustomerName(payload);
+      let isNewLicense = false;
+
+      if (!row) {
+        if (!email) {
+          if (event === "subscription.activated") {
+            // Razorpay often sends subscription.activated without payment/email right before subscription.charged.
+            console.log("subscription.activated without email; awaiting subscription.charged:", subId);
+            return reply({ received: true, waiting_for_email: true });
+          }
+          console.error("Missing email on subscription.charged:", subId);
+          await alertOwner("Subscription charged without email", `Subscription ${subId} (${planId}) was charged but no customer email was present in the payload.`);
+          return reply({ error: "Missing customer email" }, 400);
+        }
+
+        const { error: dbError } = await supabase.from("licenses").insert({
+          email, unlock_code: generateCode(), stripe_payment_id: key, used_by: [],
+        });
+        if (dbError && dbError.code !== "23505") {
+          console.error("Supabase licenses insert error:", dbError.message);
+          return reply({ error: "DB error" }, 500);
+        }
+        ({ data: row } = await supabase.from("licenses")
+          .select("id, unlock_code, revoked_at, email")
+          .eq("stripe_payment_id", key).maybeSingle());
+        isNewLicense = !dbError;
+      }
+
+      if (!row || row.revoked_at) return reply({ received: true });
+
+      const subPatch = buildSubscriptionUpdate(subscription, "active");
+      const planPeriod = DEFAULT_PRO_PLANS[planId]?.billingPeriod ?? "monthly";
+      const { error: subErr } = await supabase.from("subscriptions").upsert({
+        license_id: row.id,
+        subscription_id: subId,
+        plan: planPeriod,
+        ...subPatch,
+      }, { onConflict: "subscription_id" });
+
+      if (subErr) {
+        console.error("Supabase subscriptions upsert error:", subErr.message);
+        return reply({ error: "DB error" }, 500); // Razorpay will retry
+      }
+
+      if (isNewLicense && email) {
+        await deliverUnlockEmail(email, row.unlock_code, name, subId);
+      }
+      return reply({ success: true, event, subscription_id: subId });
+    }
+
+    // ── Razorpay Subscriptions: lifecycle status transitions ───────────────
+    const lifecycleStatus = SUBSCRIPTION_LIFECYCLE_STATUS[event];
+    if (lifecycleStatus) {
+      const subId: string | undefined = subscription?.id;
+      if (!subId) return reply({ received: true, skipped: "missing-sub-id" });
+
+      const patch = buildSubscriptionUpdate(subscription, lifecycleStatus);
+      const { error: subErr } = await supabase.from("subscriptions")
+        .update(patch)
+        .eq("subscription_id", subId);
+      if (subErr) {
+        console.error("Supabase subscriptions update error:", subErr.message);
+        return reply({ error: "DB error" }, 500);
+      }
+      return reply({ received: true, event, status: lifecycleStatus });
+    }
+
+    // ── Legacy one-time Payment Links (disabled unless env allowlist set) ──
     if (event !== "payment_link.paid") return reply({ received: true, skipped: event });
+
+    if (PRO_LINK_IDS.length === 0 && PRO_SHORT_URLS.length === 0) {
+      return reply({ received: true, ignored: "payment-links-disabled" });
+    }
 
     const paymentId: string | undefined = payment?.id;
     const email: string | undefined = payment?.email;
@@ -142,19 +260,17 @@ Deno.serve(async (req: Request) => {
       return reply({ error: "Missing payment data" }, 400);
     }
 
-    // ── Only the Pro link / amount mints a licence ────────────────────────
     const linkOk = PRO_LINK_IDS.includes(paymentLink?.id ?? "") || PRO_SHORT_URLS.includes(paymentLink?.short_url ?? "");
     const amountOk = payment?.amount === PRO_AMOUNT_PAISE && payment?.currency === "INR" && payment?.status === "captured";
     if (!linkOk || !amountOk) {
       console.warn("payment_link.paid ignored (not the Pro link/amount):", paymentId);
       await alertOwner(
         "Payment received but no licence issued",
-        `Payment ${paymentId} (${payment?.amount ?? "?"} ${payment?.currency ?? ""}) did not match the Pro link/amount, so no unlock code was created. If this was a Pro purchase, check the link id in Razorpay.`,
+        `Payment ${paymentId} (${payment?.amount ?? "?"} ${payment?.currency ?? ""}) did not match the Pro link/amount, so no unlock code was created.`,
       );
       return reply({ received: true, ignored: "not-pro-link" });
     }
 
-    // ── Idempotent create ─────────────────────────────────────────────────
     const key = `rp_${paymentId}`;
     let { data: row } = await supabase.from("licenses").select("unlock_code, revoked_at").eq("stripe_payment_id", key).maybeSingle();
     if (!row) {
@@ -163,19 +279,13 @@ Deno.serve(async (req: Request) => {
       });
       if (dbError && dbError.code !== "23505") {
         console.error("Supabase insert error:", dbError.message);
-        return reply({ error: "DB error" }, 500); // Razorpay will retry
+        return reply({ error: "DB error" }, 500);
       }
       ({ data: row } = await supabase.from("licenses").select("unlock_code, revoked_at").eq("stripe_payment_id", key).maybeSingle());
     }
     if (!row || row.revoked_at) return reply({ received: true });
 
-    try {
-      await sendEmail(email, "🌙 Your NŪR Pro Unlock Code", codeEmailHtml(row.unlock_code, name));
-    } catch (e) {
-      // Licence exists; the email did not go. Tell the owner so it can be sent manually. Don't 500 (would retry-spam).
-      console.error("email failed:", String(e));
-      await alertOwner("Unlock-code email failed", `Payment ${paymentId} for ${email}: licence created but the email could not be delivered. Send it manually. Code: ${row.unlock_code}`);
-    }
+    await deliverUnlockEmail(email, row.unlock_code, name, paymentId);
     return reply({ success: true });
   } catch (err) {
     console.error("Razorpay webhook error:", String(err));

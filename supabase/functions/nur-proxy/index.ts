@@ -1453,23 +1453,22 @@ Deno.serve(async (req: Request) => {
     const quotaIdentity = authenticatedAs ? authenticatedAs.sub : device_id;
     let isUnlocked = false;
     const licenceIdentity = authenticatedAs ? authenticatedAs.sub : device_id;
-    const { data: licenseRow } = await supabase.from("licenses").select("id")
-      .contains("used_by", [licenceIdentity]).is("revoked_at", null).limit(1).maybeSingle();
+    const { data: licenseRows } = await supabase.from("licenses").select("id")
+      .contains("used_by", [licenceIdentity]).is("revoked_at", null).limit(20);
 
-    if (licenseRow) {
-      // Check if there is an associated subscription and whether it's active / not expired
-      const { data: subRow } = await supabase.from("subscriptions").select("status, current_period_end")
-        .eq("license_id", licenseRow.id).maybeSingle();
-
-      if (subRow) {
-        const now = new Date();
+    if (licenseRows?.length) {
+      const licenseIds = licenseRows.map((r: { id: string }) => r.id);
+      const { data: subRows } = await supabase.from("subscriptions").select("license_id, status, current_period_end")
+        .in("license_id", licenseIds);
+      const subByLicense = new Map((subRows ?? []).map((s: any) => [s.license_id, s]));
+      const now = new Date();
+      isUnlocked = licenseIds.some((id: string) => {
+        const subRow = subByLicense.get(id);
+        if (!subRow) return true; // old lifetime license or one-time grant
         const isActive = subRow.status === "active";
         const notExpired = !subRow.current_period_end || new Date(subRow.current_period_end) > now;
-        isUnlocked = isActive && notExpired;
-      } else {
-        // If no subscription record, it's either an old lifetime license or one-time grant
-        isUnlocked = true;
-      }
+        return isActive && notExpired;
+      });
     }
 
     const usageDate = resolveUsageDate(local_date);
