@@ -23,6 +23,12 @@ const SUGGESTIONS = [
   "Explain the concept of Tawakkul",
 ];
 
+const FOLLOW_UPS = [
+  "Explain this in simpler terms",
+  "Share another verse or hadith on this",
+  "How can I apply this daily?",
+];
+
 // ─── Ramadan Banner ───────────────────────────────────────────────────────────
 function RamadanBanner({ prayerTimes, hijriDay, onRequestCity }) {
   const [info, setInfo] = useState({ label:"", time:"" });
@@ -122,6 +128,31 @@ function LockedBanner({ navigateTo, lightMode, textSize = 1 }) {
   );
 }
 
+// Shown below an active chat once daily free questions run out, so existing answers stay readable.
+function LockedFooter({ navigateTo, textSize = 1 }) {
+  return (
+    <div style={{ background:"var(--panel2)", border:"1px solid var(--line)", borderRadius:"18px", padding:"12px 16px", display:"flex", alignItems:"center", justifyContent:"space-between", gap:"12px", flexWrap:"wrap" }}>
+      <div style={{ minWidth:0 }}>
+        <div style={{ color:"var(--text)", fontSize:`${13.5 * textSize}px`, fontWeight:700 }}>You've used all your free reflections today</div>
+        <div style={{ color:"var(--dim)", fontSize:`${12 * textSize}px`, marginTop:"2px" }}>
+          Resets at midnight{SADAQAH_ENABLED ? <> · <button onClick={() => navigateTo("support")} style={{ background:"none", border:"none", padding:0, color:"var(--gold)", fontSize:"inherit", fontFamily:"inherit", textDecoration:"underline", cursor:"pointer" }}>Give sadaqah</button></> : ""}
+        </div>
+      </div>
+      <button onClick={() => navigateTo("getpro")}
+        style={{ flexShrink:0, padding:"10px 18px", borderRadius:"12px", background:"var(--goldFill)", border:"none", color:"var(--onGold)", fontSize:`${13 * textSize}px`, fontWeight:800, cursor:"pointer", fontFamily:"inherit", display:"inline-flex", alignItems:"center", gap:"6px" }}>
+        <Icon n="moon" size={14}/> Get Pro
+      </button>
+    </div>
+  );
+}
+
+function findLastAssistant(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "assistant") return messages[i];
+  }
+  return undefined;
+}
+
 // Citation chips inside an answer (updated for v3 structured citations)
 const CITE_STYLE = { display:"inline-block", margin:"1px 2px", padding:"1px 9px", borderRadius:"8px", border:"1px solid var(--line)", background:"var(--chip)", color:"var(--gold)", fontWeight:700, fontSize:"0.88em", cursor:"pointer", lineHeight:1.5 };
 
@@ -130,16 +161,16 @@ const SECTION_LABEL_LINE = /^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*([^\n*]{1,80})\*\*)\s
 const sectionLabelOf = (line) => {
   const m = SECTION_LABEL_LINE.exec(line || "");
   if (!m) return null;
-  const label = (m[1] ?? m[2] ?? "").replace(/[*#:]+$/g, "").trim();
+  const label = (m[1] ?? m[2] ?? "").replace(/^\*+/, "").replace(/[*#:]+$/g, "").trim();
   return label && label.length <= 80 ? label : null;
 };
-const SECTION_LABEL_STYLE = { fontFamily:"var(--font-head)", fontWeight:700, color:"var(--gold)", letterSpacing:".012em", lineHeight:1.3, marginBottom:"0.3em" };
+const SECTION_LABEL_STYLE = { fontFamily:"var(--font-head)", fontWeight:700, color:"var(--gold)", letterSpacing:".012em", lineHeight:1.3, marginBottom:"0.35em" };
+const SECTION_CARD_STYLE = { background:"var(--panel)", border:"1px solid var(--lineSoft)", borderLeft:"3px solid var(--gold)", borderRadius:"12px", padding:"12px 15px" };
 
-// Inline **bold** inside a line of plain text
-const withBold = (line) => {
-  if (!line.includes("**")) return line;
-  return line.split(/\*\*([^*\n]+)\*\*/g).map((seg, i) => i % 2 ? <strong key={i} style={{ fontWeight:700 }}>{seg}</strong> : seg);
-};
+const plainCopyText = (text) => (text || "")
+  .replace(/^[ \t]*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, "$1:")
+  .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+  .trim();
 
 const QURAN_CITATION  = /\[[^\]]*?(\d{1,3}):(\d{1,3})[^\]]*\]/g;
 const HADITH_CITATION = /\[((?:Sahih\s+)?(?:Bukhari|Muslim|Abu\s+Dawud|Tirmidhi|Jami'[^\]]{0,20}?|An-Nasai|Nasai|Ibn\s+Majah))\s*[,#]?\s*(?:Hadith\s+)?#?(\d{1,5})\]/gi;
@@ -233,6 +264,19 @@ function collectCitations(messages, citationsArray = null) {
   return out;
 }
 
+function collectAllCitations(messages) {
+  const out = [];
+  const seen = new Set();
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    const list = Array.isArray(m.citations) ? collectCitations([], m.citations) : collectCitations([m]);
+    for (const item of list) {
+      if (!seen.has(item.key)) { seen.add(item.key); out.push(item); }
+    }
+  }
+  return out;
+}
+
 function resolveCollectionFromId(sourceId) {
   if (sourceId.startsWith("hadith:")) {
     const parts = sourceId.split(":");
@@ -309,18 +353,48 @@ function CiteCard({ c, onOpen }) {
   );
 }
 
+function MobileCiteSheet({ sheet, onClose, onOpen, textSize = 1 }) {
+  if (!sheet) return null;
+  return (
+    <div onClick={onClose} role="dialog" aria-modal="true" aria-label={sheet.title}
+      style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.68)", backdropFilter:"blur(6px)", zIndex:110, display:"flex", alignItems:"flex-end", justifyContent:"center" }}>
+      <div onClick={e => e.stopPropagation()}
+        style={{ width:"100%", maxWidth:"560px", maxHeight:"80vh", background:"var(--pop)", borderTop:"1px solid var(--line)", borderLeft:"1px solid var(--lineSoft)", borderRight:"1px solid var(--lineSoft)", borderRadius:"20px 20px 0 0", display:"flex", flexDirection:"column", overflow:"hidden", boxShadow:"0 -10px 40px rgba(0,0,0,0.45)" }}>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", padding:"14px 18px", borderBottom:"1px solid var(--lineSoft)", flexShrink:0 }}>
+          <span className="hd" style={{ fontSize:`${20 * textSize}px`, color:"var(--gold)" }}>{sheet.title}</span>
+          <button onClick={onClose} aria-label="Close sources" className="cb"
+            style={{ width:"34px", height:"34px", borderRadius:"10px", border:"1px solid var(--lineSoft)", background:"var(--panel)", color:"var(--dim)", cursor:"pointer", display:"inline-flex", alignItems:"center", justifyContent:"center" }}>
+            <Icon n="close" size={18}/>
+          </button>
+        </div>
+        <div style={{ flex:1, minHeight:0, overflowY:"auto", padding:"14px 18px 22px", display:"flex", flexDirection:"column", gap:"10px" }}>
+          {sheet.items.map(c => <CiteCard key={c.key} c={c} onOpen={cit => { onClose(); onOpen(cit); }}/>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining, setRemaining, unlocked, setUnlocked, profile, deviceId, lightMode, textSize = 1, navigateTo, onSwitchTab, onQuranSurah, onHadithNav }) {
   const docked = useMedia(DOCK_QUERY);
   const [messages,      setMessages]      = useState([]);
   const [input,         setInput]         = useState("");
   const [loading,       setLoading]       = useState(false);
+  const [loadingStage,  setLoadingStage]  = useState(0);
   const [error,         setError]         = useState(null);
+  const [canRetry,      setCanRetry]      = useState(false);
   const [ramadan,       setRamadan]       = useState(null);
   const [prayerTimes,   setPrayerTimes]   = useState(null);
   const [showCityModal, setShowCityModal] = useState(false);
   const [citeKind,      setCiteKind]      = useState("quran");   // side-panel filter (display only)
-  const bottomRef   = useRef(null);
-  const textareaRef = useRef(null);
+  const [copiedIdx,     setCopiedIdx]     = useState(null);
+  const [sheet,         setSheet]         = useState(null);
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const scrollRef       = useRef(null);
+  const bottomRef       = useRef(null);
+  const lastReplyRef    = useRef(null);
+  const prevMsgCountRef = useRef(0);
+  const textareaRef     = useRef(null);
 
   const gold = "var(--gold)";
   const goldDim  = "var(--goldDim)";
@@ -332,8 +406,15 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
   // Restore messages from session, or reset when session changes
   useEffect(() => {
-    setMessages(session?.messages || []);
+    const initial = session?.messages || [];
+    prevMsgCountRef.current = initial.length;
+    setMessages(initial);
     setError(null);
+    setCanRetry(false);
+    setCopiedIdx(null);
+    setSheet(null);
+    setShowScrollBtn(false);
+    setCiteKind("quran");
   }, [session?.id]);
 
   useEffect(() => {
@@ -368,7 +449,32 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
     return () => clearInterval(tick);
   }, []);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior:"smooth" }); }, [messages, loading]);
+  useEffect(() => {
+    if (!loading) { setLoadingStage(0); return; }
+    setLoadingStage(0);
+    const t = setTimeout(() => setLoadingStage(1), 2400);
+    return () => clearTimeout(t);
+  }, [loading]);
+
+  useEffect(() => {
+    if (loading) {
+      bottomRef.current?.scrollIntoView({ behavior:"smooth" });
+      return;
+    }
+    const len = messages.length;
+    if (len > prevMsgCountRef.current && messages[len - 1]?.role === "assistant" && lastReplyRef.current) {
+      lastReplyRef.current.scrollIntoView({ behavior:"smooth", block:"start" });
+    } else if (len > prevMsgCountRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior:"smooth" });
+    }
+    prevMsgCountRef.current = len;
+  }, [messages, loading]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 160);
+  };
 
   const autoResize = () => {
     const el = textareaRef.current;
@@ -377,15 +483,22 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
     el.style.height = Math.min(el.scrollHeight, 140) + "px";
   };
 
-    const sendMessage = async (text) => {
-    const userText = (text || input).trim();
-    if (!userText || loading || (!unlocked && remaining <= 0)) return;
-    setInput(""); setError(null);
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
-    const agePrefix   = getAgePrefix(profile.yearOfBirth);
-    const prefixed    = agePrefix ? `[Context: ${agePrefix}]\n\n${userText}` : userText;
-    const newMessages = [...messages, { role:"user", content:prefixed, display:userText }];
-    setMessages(newMessages);
+  const sendMessage = async (text, retryMessages = null) => {
+    const isRetry = Array.isArray(retryMessages) && retryMessages.length > 0;
+    const userText = isRetry ? "" : (text || input).trim();
+    if ((!isRetry && !userText) || loading || (!unlocked && remaining <= 0)) return;
+    setError(null); setCanRetry(false);
+    let newMessages;
+    if (isRetry) {
+      newMessages = retryMessages;
+    } else {
+      setInput("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      const agePrefix   = getAgePrefix(profile.yearOfBirth);
+      const prefixed    = agePrefix ? `[Context: ${agePrefix}]\n\n${userText}` : userText;
+      newMessages = [...messages, { role:"user", content:prefixed, display:userText }];
+      setMessages(newMessages);
+    }
     setLoading(true);
 
     // 1. Optimistic Local Decrement: Instantly lower the count in the UI and Cache
@@ -446,6 +559,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
     } catch (err) {
       setError(`Connection error: ${err.message}`);
+      setCanRetry(true);
       // 3. Rollback: If the API fails, restore the lost token to the user
       setRemaining(remaining);
       setCachedRemaining(remaining);
@@ -455,72 +569,79 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
   const handleKeyDown = e => { if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } };
 
-  const renderInline = (text, kp) => {
-    const segments = [];
-    let lastIndex  = 0;
-    const combined = text;
-    const allMatches = [];
+  const handleInlineCitation = (match, msgCitations) => {
+    const citeObj = match.type === "quran"
+      ? (msgCitations?.find(c => c.type === "quran" && c.surah === match.surah && c.ayah === match.ayah) || {
+          key: `q${match.surah}:${match.ayah}`, type:"quran", raw:match.raw.replace(/[\[\]]/g,""), surah:match.surah, ayah:match.ayah,
+        })
+      : (msgCitations?.find(c => c.type === "hadith" && c.collection === match.collection && c.number === match.number) || {
+          key: `h${match.collection}:${match.number}`, type:"hadith", raw:match.raw.replace(/[\[\]]/g,""), collection:match.collection, number:match.number,
+        });
+    if (!docked) {
+      setSheet({ title: "Source", items: [citeObj] });
+      return;
+    }
+    openCitation(citeObj);
+  };
 
+  const renderCites = (text, kp, msgCitations) => {
+    const allMatches = [];
     let m;
     QURAN_CITATION.lastIndex = 0;
-    while ((m = QURAN_CITATION.exec(combined)) !== null) {
+    while ((m = QURAN_CITATION.exec(text)) !== null) {
       allMatches.push({ index:m.index, end:m.index+m[0].length, raw:m[0], type:"quran", surah:parseInt(m[1]), ayah:parseInt(m[2]) });
     }
     HADITH_CITATION.lastIndex = 0;
-    while ((m = HADITH_CITATION.exec(combined)) !== null) {
+    while ((m = HADITH_CITATION.exec(text)) !== null) {
       const collId = resolveCollection(m[1]);
       const num    = parseInt(m[2], 10);
       allMatches.push({ index:m.index, end:m.index+m[0].length, raw:m[0], type:"hadith", collection:collId, number:num });
     }
     allMatches.sort((a, b) => a.index - b.index);
 
-    const lines = [];
+    const out = [];
     let cursor = 0;
     for (const match of allMatches) {
       if (match.index > cursor) {
-        const before = combined.slice(cursor, match.index);
+        const before = text.slice(cursor, match.index);
         before.split("\n").forEach((line, li, arr) => {
-          lines.push(<span key={`${kp}t-${match.index}-${li}`}>{withBold(line)}</span>);
-          if (li < arr.length - 1) lines.push(<br key={`${kp}br-${match.index}-${li}`}/>);
+          out.push(<span key={`${kp}t-${match.index}-${li}`}>{line}</span>);
+          if (li < arr.length - 1) out.push(<br key={`${kp}br-${match.index}-${li}`}/>);
         });
       }
-      if (match.type === "quran") {
-        lines.push(
-          <span key={`${kp}q-${match.index}`}
-            onClick={() => { onSwitchTab("quran"); onQuranSurah(match.surah, match.ayah); }}
-            style={CITE_STYLE}
-            title={`Open Surah ${match.surah} in Quran tab`}>
-            {match.raw}
-          </span>
-        );
-      } else {
-        lines.push(
-          <span key={`${kp}h-${match.index}`}
-            onClick={() => {
-              onSwitchTab("hadith");
-              if (match.collection) onHadithNav({ collectionId: match.collection, number: match.number });
-            }}
-            style={CITE_STYLE}
-            title={`Open in Hadith tab — ${match.raw.replace(/[\[\]]/g,"")}`}>
-            {match.raw}
-          </span>
-        );
-      }
+      out.push(
+        <span key={`${kp}c-${match.index}`}
+          onClick={() => handleInlineCitation(match, msgCitations)}
+          style={CITE_STYLE}
+          title={docked
+            ? (match.type === "quran" ? `Open Surah ${match.surah} in Quran tab` : `Open in Hadith tab — ${match.raw.replace(/[\[\]]/g,"")}`)
+            : "Preview source"}>
+          {match.raw}
+        </span>
+      );
       cursor = match.end;
     }
-    if (cursor < combined.length) {
-      combined.slice(cursor).split("\n").forEach((line, li, arr) => {
-        lines.push(<span key={`${kp}end-${li}`}>{withBold(line)}</span>);
-        if (li < arr.length - 1) lines.push(<br key={`${kp}endbr-${li}`}/>);
+    if (cursor < text.length) {
+      text.slice(cursor).split("\n").forEach((line, li, arr) => {
+        out.push(<span key={`${kp}end-${li}`}>{line}</span>);
+        if (li < arr.length - 1) out.push(<br key={`${kp}endbr-${li}`}/>);
       });
     }
+    return out;
+  };
 
-    return lines;
+  const renderInline = (text, kp, msgCitations) => {
+    if (!text.includes("**")) return renderCites(text, kp, msgCitations);
+    return text.split(/\*\*([^*\n]+)\*\*/g).map((seg, i) => (
+      i % 2
+        ? <strong key={`${kp}b-${i}`} style={{ fontWeight:700 }}>{renderCites(seg, `${kp}b${i}-`, msgCitations)}</strong>
+        : <span key={`${kp}s-${i}`}>{renderCites(seg, `${kp}s${i}-`, msgCitations)}</span>
+    ));
   };
 
   // Answers with several parts carry short section labels on their own line ("## What the Hadith says").
-  // They render as small gold headings; everything else goes through the citation-aware inline renderer.
-  const renderMessage = (text) => {
+  // Each labelled section renders in a subtle card; intro and closing lines stay outside.
+  const renderMessage = (text, msgCitations) => {
     const parts = [];
     let buf = [];
     const flush = () => {
@@ -536,16 +657,49 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
     flush();
 
     const base = { lineHeight:1.75, fontSize:`${14.5 * textSize}px` };
-    if (!parts.some(p => p.type === "label")) return <div style={base}>{renderInline(text || "", "")}</div>;
+    if (!parts.some(p => p.type === "label")) return <div style={base}>{renderInline(text || "", "", msgCitations)}</div>;
+
+    let intro = null;
+    const sections = [];
+    let i = 0;
+    if (parts[0]?.type === "text") { intro = parts[0].text; i = 1; }
+    while (i < parts.length) {
+      if (parts[i].type === "label") {
+        const label = parts[i].text;
+        const body = parts[i + 1]?.type === "text" ? parts[i + 1].text : "";
+        sections.push({ label, body });
+        i += parts[i + 1]?.type === "text" ? 2 : 1;
+      } else {
+        i++;
+      }
+    }
+
+    // Keep a short closing paragraph ("Feel free to ask... Allahu A'lam.") outside the last section card.
+    let closing = null;
+    if (sections.length > 0) {
+      const last = sections[sections.length - 1];
+      const paras = last.body.split(/\n[ \t]*\n/);
+      if (paras.length > 1) {
+        const tail = paras[paras.length - 1].trim();
+        if (tail.length <= 220 && /Allahu A['’]lam/i.test(tail)) {
+          closing = tail;
+          last.body = paras.slice(0, -1).join("\n\n").trim();
+        }
+      }
+    }
+
     return (
       <div style={base}>
-        {parts.map((p, i) => p.type === "label" ? (
-          <div key={`sec-${i}`} role="heading" aria-level={3} style={{ ...SECTION_LABEL_STYLE, fontSize:`${17.5 * textSize}px`, marginTop: i === 0 ? 0 : "0.95em" }}>
-            {p.text}
-          </div>
-        ) : (
-          <div key={`par-${i}`}>{renderInline(p.text, `p${i}-`)}</div>
+        {intro && <div style={{ marginBottom:"10px" }}>{renderInline(intro, "intro-", msgCitations)}</div>}
+        {sections.map((sec, idx) => (
+          <section key={`sec-${idx}`} style={{ ...SECTION_CARD_STYLE, marginTop: (idx === 0 && !intro) ? 0 : "10px" }}>
+            <div role="heading" aria-level={3} style={{ ...SECTION_LABEL_STYLE, fontSize:`${17.5 * textSize}px` }}>
+              {sec.label}
+            </div>
+            {sec.body && <div>{renderInline(sec.body, `s${idx}-`, msgCitations)}</div>}
+          </section>
         ))}
+        {closing && <div style={{ marginTop:"12px" }}>{renderInline(closing, "closing-", msgCitations)}</div>}
       </div>
     );
   };
@@ -566,16 +720,26 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
   const isEmpty  = messages.length === 0;
   const isLocked = !unlocked && remaining <= 0;
 
-  // Collect citations from structured response data or fallback to parsing
-  const citations = collectCitations(messages, messages.findLast(m => m.role === "assistant")?.citations);
+  // Collect citations across the conversation (structured where available, regex fallback otherwise)
+  const lastAssistantMsg = findLastAssistant(messages);
+  const lastAssistantIdx = messages.lastIndexOf(lastAssistantMsg);
+  const citations = collectAllCitations(messages);
+  const hasScholarly = citations.some(c => c.type === "scholarly");
+  const citeTabs = hasScholarly
+    ? [["quran","Quran"],["hadith","Hadith"],["scholarly","Scholarly"]]
+    : [["quran","Quran"],["hadith","Hadith"]];
 
   const shown     = citations.filter(c => c.type === citeKind);
   const firstQ    = (messages.find(m => m.role === "user")?.display) || "";
   const canSend   = input.trim() && !loading;
 
-  // Extract school attribution for display
-  const lastAssistantMsg = messages.findLast(m => m.role === "assistant");
-  const schoolAttribution = lastAssistantMsg?.schoolAttribution;
+  const copyAnswer = async (text, idx) => {
+    try {
+      await navigator.clipboard.writeText(plainCopyText(text));
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(cur => cur === idx ? null : cur), 1800);
+    } catch {}
+  };
 
   const openCitation = (c) => {
     if (c.type === "quran") { onSwitchTab("quran"); onQuranSurah(c.surah, c.ayah); }
@@ -589,24 +753,33 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
   return (
     <div style={{ display:"flex", flex:1, minHeight:0 }}>
-    <div style={{ display:"flex", flexDirection:"column", flex:1, minWidth:0, minHeight:0 }}>
+    <div style={{ display:"flex", flexDirection:"column", flex:1, minWidth:0, minHeight:0, position:"relative" }}>
       {showCityModal && <CityModal onSubmit={t => { setPrayerTimes(t); setShowCityModal(false); }} onClose={() => setShowCityModal(false)}/>}
       {ramadan?.isRamadan && <RamadanBanner prayerTimes={prayerTimes} hijriDay={ramadan.hijriDay} onRequestCity={() => setShowCityModal(true)}/>}
+      <MobileCiteSheet sheet={sheet} onClose={() => setSheet(null)} onOpen={openCitation} textSize={textSize}/>
 
       {isLocked && isEmpty && <LockedBanner navigateTo={navigateTo} lightMode={lightMode} textSize={textSize}/>}
 
-      {!isLocked && (
+      {(!isLocked || !isEmpty) && (
         <>
           {/* Conversation bar */}
-          <div style={{ flex:"none", display:"flex", alignItems:"center", justifyContent:"space-between", gap:"16px", padding:"0 24px", minHeight:"56px", borderBottom:"1px solid var(--lineSoft)" }}>
-            <div style={{ minWidth:0, fontSize:`${14*textSize}px`, fontWeight:700, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis", color: firstQ ? "var(--text)" : "var(--faint)" }}>{firstQ || "New conversation"}</div>
-            <button className="cb" onClick={onNewChat} title="New conversation"
-              style={{ flex:"none", display:"flex", alignItems:"center", gap:"7px", height:"36px", padding:"0 14px", borderRadius:"12px", border:"1px solid var(--line)", background:"var(--chip)", color:"var(--gold)", fontSize:`${13*textSize}px`, fontWeight:700, cursor:"pointer" }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat
-            </button>
+          <div style={{ flex:"none", display:"flex", alignItems:"center", justifyContent:"space-between", gap:"10px", padding:"0 18px", minHeight:"54px", borderBottom:"1px solid var(--lineSoft)" }}>
+            <div style={{ minWidth:0, flex:1, fontSize:`${14*textSize}px`, fontWeight:700, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis", color: firstQ ? "var(--text)" : "var(--faint)" }}>{firstQ || "New conversation"}</div>
+            <div style={{ display:"flex", alignItems:"center", gap:"8px", flexShrink:0 }}>
+              {!docked && citations.length > 0 && (
+                <button className="cb" onClick={() => setSheet({ title:`Sources (${citations.length})`, items: citations })}
+                  style={{ display:"flex", alignItems:"center", gap:"6px", height:"34px", padding:"0 12px", borderRadius:"12px", border:"1px solid var(--lineSoft)", background:"var(--panel)", color:"var(--gold)", fontSize:`${12.5*textSize}px`, fontWeight:700, cursor:"pointer" }}>
+                  <Icon n="book" size={14}/>Sources ({citations.length})
+                </button>
+              )}
+              <button className="cb" onClick={onNewChat} title="New conversation"
+                style={{ flex:"none", display:"flex", alignItems:"center", gap:"7px", height:"34px", padding:"0 13px", borderRadius:"12px", border:"1px solid var(--line)", background:"var(--chip)", color:"var(--gold)", fontSize:`${13*textSize}px`, fontWeight:700, cursor:"pointer" }}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat
+              </button>
+            </div>
           </div>
 
-          <div style={{ flex:1, overflowY:"auto", padding:"26px 20px" }}>
+          <div ref={scrollRef} onScroll={handleScroll} style={{ flex:1, overflowY:"auto", padding:"26px 20px", position:"relative" }}>
             <div style={{ maxWidth:"700px", width:"100%", margin:"0 auto" }}>
             {isEmpty && (
               <div style={{ textAlign:"center", paddingTop:"24px" }}>
@@ -630,25 +803,77 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
             {!isEmpty && (
               <div style={{ display:"flex", flexDirection:"column", gap:"22px" }}>
-                {error && <div style={{ background:"color-mix(in srgb,var(--warn) 10%,transparent)", border:"1px solid color-mix(in srgb,var(--warn) 30%,transparent)", borderRadius:"12px", padding:"12px 16px", color:"var(--warn)", fontSize:`${13 * textSize}px`, textAlign:"center" }}>{error}</div>}
-                {messages.map((msg, i) => (
-                  msg.role === "user" ? (
-                    <div key={i} style={{ alignSelf:"flex-end", maxWidth:"82%", background:"var(--user)", border:"1px solid var(--userLine)", borderRadius:"18px 18px 4px 18px", padding:"11px 17px", color:textClr }}>
-                      <p style={{ margin:0, fontSize:`${14.5 * textSize}px`, fontWeight:600, lineHeight:1.5 }}>{msg.display || msg.content}</p>
-                    </div>
-                  ) : (
-                    <div key={i} style={{ display:"flex", gap:"12px", alignItems:"flex-start", color:textClr }}>
+                {messages.map((msg, i) => {
+                  if (msg.role === "user") {
+                    return (
+                      <div key={i} style={{ alignSelf:"flex-end", maxWidth:"82%", background:"var(--user)", border:"1px solid var(--userLine)", borderRadius:"18px 18px 4px 18px", padding:"11px 17px", color:textClr }}>
+                        <p style={{ margin:0, fontSize:`${14.5 * textSize}px`, fontWeight:600, lineHeight:1.5 }}>{msg.display || msg.content}</p>
+                      </div>
+                    );
+                  }
+                  const msgCites = Array.isArray(msg.citations) ? collectCitations([], msg.citations) : collectCitations([msg]);
+                  const isLastReply = i === lastAssistantIdx;
+                  return (
+                    <div key={i} ref={isLastReply ? lastReplyRef : undefined} style={{ display:"flex", gap:"12px", alignItems:"flex-start", color:textClr, scrollMarginTop:"14px" }}>
                       {assistantAvatar}
-                      <div style={{ flex:1, minWidth:0 }}>{renderMessage(msg.content)}</div>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        {msg.abstained && (
+                          <div style={{ display:"inline-flex", alignItems:"center", gap:"6px", marginBottom:"10px", padding:"5px 10px", borderRadius:"10px", background:"color-mix(in srgb,var(--warn) 12%,transparent)", border:"1px solid color-mix(in srgb,var(--warn) 30%,transparent)", color:"var(--warn)", fontSize:`${12 * textSize}px`, fontWeight:600 }}>
+                            <Icon n="info" size={13}/> Limited verified sources — consult a qualified scholar
+                          </div>
+                        )}
+                        {renderMessage(msg.content, msgCites)}
+                        <div style={{ display:"flex", alignItems:"center", gap:"8px", flexWrap:"wrap", marginTop:"10px" }}>
+                          <button className="cb" onClick={() => copyAnswer(msg.content, i)}
+                            style={{ display:"inline-flex", alignItems:"center", gap:"5px", padding:"4px 10px", borderRadius:"9px", border:"1px solid var(--lineSoft)", background:"var(--panel)", color: copiedIdx === i ? "var(--green)" : "var(--dim)", fontSize:`${12 * textSize}px`, fontWeight:600, cursor:"pointer" }}>
+                            <Icon n={copiedIdx === i ? "check" : "copy"} size={13}/>{copiedIdx === i ? "Copied" : "Copy"}
+                          </button>
+                          {!docked && msgCites.length > 0 && (
+                            <button className="cb" onClick={() => setSheet({ title:`Sources (${msgCites.length})`, items: msgCites })}
+                              style={{ display:"inline-flex", alignItems:"center", gap:"5px", padding:"4px 10px", borderRadius:"9px", border:"1px solid var(--lineSoft)", background:"var(--panel)", color:"var(--gold)", fontSize:`${12 * textSize}px`, fontWeight:700, cursor:"pointer" }}>
+                              <Icon n="book" size={13}/>Sources ({msgCites.length})
+                            </button>
+                          )}
+                          {!msg.abstained && msg.schoolAttribution && (
+                            <span style={{ color:"var(--faint)", fontSize:`${11.5 * textSize}px`, fontWeight:600 }}>{msg.schoolAttribution}</span>
+                          )}
+                        </div>
+                        {isLastReply && !loading && !isLocked && !error && !msg.abstained && (
+                          <div style={{ display:"flex", flexWrap:"wrap", gap:"8px", marginTop:"14px" }}>
+                            {FOLLOW_UPS.map((q, fi) => (
+                              <button key={fi} className="cb" onClick={() => sendMessage(q)}
+                                style={{ background:"var(--panel)", border:"1px solid var(--lineSoft)", borderRadius:"18px", color:"var(--dim)", padding:"6px 13px", fontSize:`${12.5 * textSize}px`, fontWeight:600, cursor:"pointer" }}>
+                                {q}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )
-                ))}
+                  );
+                })}
                 {loading && (
                   <div style={{ display:"flex", gap:"12px", alignItems:"center" }}>
                     {assistantAvatar}
-                    <div style={{ display:"flex", gap:"6px", alignItems:"center" }}>
-                      {[0,1,2].map(d => <div key={d} style={{ width:"7px", height:"7px", borderRadius:"50%", background:gold, animation:"pulse 1.4s ease-in-out infinite", animationDelay:`${d*0.2}s`, opacity:0.7 }}/>)}
+                    <div style={{ display:"flex", gap:"8px", alignItems:"center" }}>
+                      <div style={{ display:"flex", gap:"5px", alignItems:"center" }}>
+                        {[0,1,2].map(d => <div key={d} style={{ width:"7px", height:"7px", borderRadius:"50%", background:gold, animation:"pulse 1.4s ease-in-out infinite", animationDelay:`${d*0.2}s`, opacity:0.7 }}/>)}
+                      </div>
+                      <span style={{ color:"var(--dim)", fontSize:`${13 * textSize}px`, fontWeight:600 }}>
+                        {loadingStage === 0 ? "Searching Qur'an & Hadith…" : "Preparing your answer…"}
+                      </span>
                     </div>
+                  </div>
+                )}
+                {error && (
+                  <div style={{ background:"color-mix(in srgb,var(--warn) 10%,transparent)", border:"1px solid color-mix(in srgb,var(--warn) 30%,transparent)", borderRadius:"12px", padding:"12px 16px", color:"var(--warn)", fontSize:`${13 * textSize}px`, display:"flex", alignItems:"center", justifyContent:"space-between", gap:"12px", flexWrap:"wrap" }}>
+                    <span style={{ flex:1, minWidth:0 }}>{error}</span>
+                    {canRetry && !loading && (
+                      <button className="cb" onClick={() => sendMessage(null, messages)}
+                        style={{ display:"inline-flex", alignItems:"center", gap:"6px", padding:"6px 12px", borderRadius:"10px", border:"1px solid color-mix(in srgb,var(--warn) 45%,transparent)", background:"var(--panel)", color:"var(--warn)", fontSize:`${12.5 * textSize}px`, fontWeight:700, cursor:"pointer" }}>
+                        <Icon n="refresh" size={13}/> Retry
+                      </button>
+                    )}
                   </div>
                 )}
                 <div ref={bottomRef}/>
@@ -657,20 +882,33 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
             </div>
           </div>
 
+          {showScrollBtn && !isEmpty && (
+            <button className="cb" onClick={() => bottomRef.current?.scrollIntoView({ behavior:"smooth" })} aria-label="Scroll to bottom"
+              style={{ position:"absolute", right:"20px", bottom: isLocked ? "96px" : "104px", zIndex:5, width:"38px", height:"38px", borderRadius:"50%", border:"1px solid var(--line)", background:"var(--pop)", color:"var(--gold)", boxShadow:"0 6px 20px rgba(0,0,0,0.35)", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer" }}>
+              <Icon n="chevronDown" size={18}/>
+            </button>
+          )}
+
           <div style={{ flexShrink:0, padding:"10px 20px 16px" }}>
             <div style={{ maxWidth:"700px", margin:"0 auto" }}>
-              <div style={{ display:"flex", alignItems:"flex-end", gap:"10px", background:inpFldBg, border:`1px solid ${inpFldBdr}`, borderRadius:"18px", padding:"8px 8px 8px 18px" }}>
-                <textarea ref={textareaRef} value={input} onChange={e => { setInput(e.target.value); autoResize(); }} onKeyDown={handleKeyDown}
-                  placeholder={docked ? "Ask about Quran, Hadith, Islamic practice…" : "Ask a question…"} rows={1} disabled={loading} aria-label="Ask a question"
-                  style={{ flex:1, minWidth:0, background:"transparent", border:"none", outline:"none", color:textClr, fontSize:`${14.5 * textSize}px`, fontWeight:600, resize:"none", lineHeight:1.6, padding:"9px 0" }}/>
-                <button onClick={() => sendMessage()} disabled={!canSend} aria-label="Send question"
-                  style={{ width:"44px", height:"44px", borderRadius:"13px", flexShrink:0, background: canSend ? "var(--goldFill)" : "var(--chip)", border:"none", color: canSend ? "var(--onGold)" : "var(--gold)", cursor: canSend ? "pointer" : "not-allowed", display:"flex", alignItems:"center", justifyContent:"center", transition:"all 0.2s", opacity: canSend ? 1 : 0.5 }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-                </button>
-              </div>
-              <div style={{ textAlign:"center", marginTop:"9px", color:"var(--faint)", fontSize:"calc(12px * var(--ts, 1))", fontWeight:600 }}>
-                Tap any citation to open it in the Quran or Hadith tab · Allahu A'lam
-              </div>
+              {isLocked ? (
+                <LockedFooter navigateTo={navigateTo} textSize={textSize}/>
+              ) : (
+                <>
+                  <div style={{ display:"flex", alignItems:"flex-end", gap:"10px", background:inpFldBg, border:`1px solid ${inpFldBdr}`, borderRadius:"18px", padding:"8px 8px 8px 18px" }}>
+                    <textarea ref={textareaRef} value={input} onChange={e => { setInput(e.target.value); autoResize(); }} onKeyDown={handleKeyDown}
+                      placeholder={docked ? "Ask about Quran, Hadith, Islamic practice…" : "Ask a question…"} rows={1} disabled={loading} aria-label="Ask a question"
+                      style={{ flex:1, minWidth:0, background:"transparent", border:"none", outline:"none", color:textClr, fontSize:`${14.5 * textSize}px`, fontWeight:600, resize:"none", lineHeight:1.6, padding:"9px 0" }}/>
+                    <button onClick={() => sendMessage()} disabled={!canSend} aria-label="Send question"
+                      style={{ width:"44px", height:"44px", borderRadius:"13px", flexShrink:0, background: canSend ? "var(--goldFill)" : "var(--chip)", border:"none", color: canSend ? "var(--onGold)" : "var(--gold)", cursor: canSend ? "pointer" : "not-allowed", display:"flex", alignItems:"center", justifyContent:"center", transition:"all 0.2s", opacity: canSend ? 1 : 0.5 }}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                    </button>
+                  </div>
+                  <div style={{ textAlign:"center", marginTop:"9px", color:"var(--faint)", fontSize:"calc(12px * var(--ts, 1))", fontWeight:600 }}>
+                    Tap any citation to open it in the Quran or Hadith tab · Allahu A'lam
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </>
@@ -678,7 +916,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
     </div>
 
     {/* Citations panel — website view only (hidden by CSS on phones) */}
-    {!isLocked && (
+    {(!isLocked || !isEmpty) && (
       <aside className="nur-rightpane" aria-label="Citations" style={{ width:"340px" }}>
         <div style={{ flex:"none", padding:"20px 20px 0" }}>
           <div style={{ display:"flex", alignItems:"baseline", justifyContent:"space-between", marginBottom:"12px" }}>
@@ -686,7 +924,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
             <span style={{ fontSize:"calc(11px * var(--ts, 1))", fontWeight:700, letterSpacing:"1.6px", color:"var(--faint)" }}>{citations.length} IN THIS CHAT</span>
           </div>
           <div role="tablist" style={{ display:"flex", gap:"4px", padding:"4px", borderRadius:"14px", background:"var(--panel2)", border:"1px solid var(--lineSoft)" }}>
-            {[["quran","Quran"],["hadith","Hadith"]].map(([k,l]) => (
+            {citeTabs.map(([k,l]) => (
               <button key={k} role="tab" aria-selected={citeKind===k} className="cb" onClick={() => setCiteKind(k)}
                 style={{ flex:1, height:"36px", borderRadius:"10px", border:0, background: citeKind===k ? "var(--active)" : "transparent", color: citeKind===k ? "var(--gold)" : "var(--dim)", fontFamily:"var(--font-head)", fontSize:"calc(16px * var(--ts, 1))", fontWeight:700, letterSpacing:"1.5px", cursor:"pointer" }}>{l}</button>
             ))}
@@ -697,7 +935,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
             <div style={{ color:"var(--faint)", fontSize:"calc(13.5px * var(--ts, 1))", lineHeight:1.7, padding:"8px 2px" }}>
               {citations.length === 0
                 ? "Sources mentioned in the answers will be collected here, so you can open any of them in one tap."
-                : `No ${citeKind === "quran" ? "Quran" : "Hadith"} citations in this chat yet.`}
+                : `No ${citeKind === "quran" ? "Quran" : citeKind === "hadith" ? "Hadith" : "Scholarly"} citations in this chat yet.`}
             </div>
           )}
           {shown.map(c => <CiteCard key={c.key} c={c} onOpen={openCitation}/>)}

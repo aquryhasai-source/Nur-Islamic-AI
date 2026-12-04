@@ -11,9 +11,6 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
   const [yearOfBirth, setYearOfBirth] = useState(profile.yearOfBirth || "");
   const [pushStatus,  setPushStatus]  = useState("idle"); // idle | loading | granted | denied | unsupported | error
   const [pushError,   setPushError]   = useState("");
-  const [fiqhPreference, setFiqhPreference] = useState(() => {
-    try { return localStorage.getItem("nur_fiqh_preference") || null; } catch { return null; }
-  });
 
   useEffect(() => {
     const state = getPushPermissionState();
@@ -247,91 +244,14 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
 
         {divider}
 
-        {/* Jurisprudence School Preference */}
+        {/* Jurisprudence School (paused while verified scholarly sources are finalized) */}
         <section className="card" style={secStyle}>
-          <span className="lbl">Jurisprudence School</span>
-          <p style={{ fontSize:`${12*textSize}px`, color:"var(--dim)", marginBottom:"14px" }}>
-            Select your preferred school of Islamic jurisprudence. This affects how scholarly rulings are presented.
-          </p>
-          <div style={{ marginTop:"14px", display:"grid", gridTemplateColumns:"1fr 1fr", gap:"8px" }}>
-            <button
-              className={`pc ${fiqhPreference === "hanafi" ? "active" : ""}`}
-              style={{
-                padding: "12px 8px",
-                borderRadius: "12px",
-                border: "1px solid var(--line)",
-                background: fiqhPreference === "hanafi" ? "var(--goldFill)" : "var(--chip)",
-                color: fiqhPreference === "hanafi" ? "var(--onGold)" : "var(--gold)",
-                fontSize: `${12*textSize}px`,
-                fontWeight: 700,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                transition: "background 0.2s",
-              }}
-              onClick={() => { localStorage.setItem("nur_fiqh_preference", "hanafi"); setFiqhPreference("hanafi"); window.location.reload(); }}>Hanafi</button>
-            <button
-              className={`pc ${fiqhPreference === "maliki" ? "active" : ""}`}
-              style={{
-                padding: "12px 8px",
-                borderRadius: "12px",
-                border: "1px solid var(--line)",
-                background: fiqhPreference === "maliki" ? "var(--goldFill)" : "var(--chip)",
-                color: fiqhPreference === "maliki" ? "var(--onGold)" : "var(--gold)",
-                fontSize: `${12*textSize}px`,
-                fontWeight: 700,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                transition: "background 0.2s",
-              }}
-              onClick={() => { localStorage.setItem("nur_fiqh_preference", "maliki"); setFiqhPreference("maliki"); window.location.reload(); }}>Maliki</button>
-            <button
-              className={`pc ${fiqhPreference === "shafi" ? "active" : ""}`}
-              style={{
-                padding: "12px 8px",
-                borderRadius: "12px",
-                border: "1px solid var(--line)",
-                background: fiqhPreference === "shafi" ? "var(--goldFill)" : "var(--chip)",
-                color: fiqhPreference === "shafi" ? "var(--onGold)" : "var(--gold)",
-                fontSize: `${12*textSize}px`,
-                fontWeight: 700,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                transition: "background 0.2s",
-              }}
-              onClick={() => { localStorage.setItem("nur_fiqh_preference", "shafi"); setFiqhPreference("shafi"); window.location.reload(); }}>Shafi'i</button>
-            <button
-              className={`pc ${fiqhPreference === "hanbali" ? "active" : ""}`}
-              style={{
-                padding: "12px 8px",
-                borderRadius: "12px",
-                border: "1px solid var(--line)",
-                background: fiqhPreference === "hanbali" ? "var(--goldFill)" : "var(--chip)",
-                color: fiqhPreference === "hanbali" ? "var(--onGold)" : "var(--gold)",
-                fontSize: `${12*textSize}px`,
-                fontWeight: 700,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                transition: "background 0.2s",
-              }}
-              onClick={() => { localStorage.setItem("nur_fiqh_preference", "hanbali"); setFiqhPreference("hanbali"); window.location.reload(); }}>Hanbali</button>
-            <button
-              className={`pc ${fiqhPreference === "comparative" ? "active" : ""}`}
-              style={{
-                padding: "12px 8px",
-                borderRadius: "12px",
-                border: "1px solid var(--line)",
-                background: fiqhPreference === "comparative" ? "var(--goldFill)" : "var(--chip)",
-                color: fiqhPreference === "comparative" ? "var(--onGold)" : "var(--gold)",
-                fontSize: `${12*textSize}px`,
-                fontWeight: 700,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                transition: "background 0.2s",
-              }}
-              onClick={() => { localStorage.setItem("nur_fiqh_preference", "comparative"); setFiqhPreference("comparative"); window.location.reload(); }}>Comparative</button>
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:"10px" }}>
+            <span className="lbl">Jurisprudence School</span>
+            <span style={{ fontSize:`${10.5*textSize}px`, fontWeight:700, letterSpacing:"0.8px", textTransform:"uppercase", padding:"3px 9px", borderRadius:"10px", background:"var(--chip)", border:"1px solid var(--line)", color:"var(--gold)" }}>Coming soon</span>
           </div>
-          <p style={{ fontSize:`${11*textSize}px`, color:"var(--dim)", marginTop:"8px" }}>
-            When schools differ, we show both views. Select "Comparative" to always see all four schools.
+          <p style={{ fontSize:`${12.5*textSize}px`, color:"var(--dim)", marginTop:"10px", lineHeight:1.65 }}>
+            School-specific preferences are paused while we finalize verified scholarly sources. For now, NŪR answers directly from the Qur'an and authentic Hadith.
           </p>
         </section>
 

@@ -102,7 +102,7 @@ export default function NurApp() {
   const [showFriday,   setShowFriday]   = useState(false);
   const [consented,    setConsented]    = useState(() => hasConsented());
   const [bookmarks,    setBookmarks]    = useState(() => getBookmarks());
-  const [lightMode,    setLightMode]    = useState(() => localStorage.getItem(KEYS.THEME) === "light");
+  const [lightMode,    setLightMode]    = useState(() => { try { return localStorage.getItem(KEYS.THEME) !== "dark"; } catch { return true; } });
   const [textSize,     setTextSize]     = useState(() => snapTextSize(localStorage.getItem(KEYS.TEXT_SIZE) || "1"));
   // One CSS variable carries the text scale so class-based text (sidebar, labels, tabs, reader) follows it too
   useEffect(() => {
@@ -146,8 +146,10 @@ export default function NurApp() {
 
   // Theme
   useEffect(() => {
-    document.documentElement.classList.toggle("nur-light", lightMode);
-    localStorage.setItem(KEYS.THEME, lightMode ? "light" : "dark");
+    document.documentElement.classList.toggle("nur-dark", !lightMode);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", lightMode ? "#EAF0F8" : "#0A0F33");
+    try { localStorage.setItem(KEYS.THEME, lightMode ? "light" : "dark"); } catch {}
   }, [lightMode]);
 
   // ── Analytics ─────────────────────────────────────────────────────────────
@@ -156,7 +158,7 @@ export default function NurApp() {
     sessionTracked.current = true;
     trackEvent("session_start", {
       unlocked: localStorage.getItem(KEYS.UNLOCKED) === "true",
-      theme:    localStorage.getItem(KEYS.THEME) || "dark",
+      theme:    localStorage.getItem(KEYS.THEME) || "light",
     });
     const onErr    = (e) => trackError(e.message    || "JS error",   "global");
     const onReject = (e) => trackError(e.reason?.message || "unhandled", "promise");

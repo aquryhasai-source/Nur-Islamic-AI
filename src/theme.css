@@ -1,46 +1,10 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    NŪR — visual theme layer
-   Dark is the default (:root). Light is `html.nur-light` — the same class the
-   app already toggles from its existing lightMode state, so no logic changed.
+   Light is the default (:root). Dark is `html.nur-dark` — toggled from the
+   existing lightMode state, so no component logic changed.
    Fonts: headings Cormorant Upright 700 · body Nunito · Arabic Amiri
    ───────────────────────────────────────────────────────────────────────────── */
 :root{
-  --bg:linear-gradient(160deg,#0A0F33 0%,#0E1F52 34%,#0B3D47 68%,#0C4B3F 100%);
-  --bgSolid:#0B1A45;
-  --side:linear-gradient(180deg,rgba(7,11,38,.86),rgba(7,38,40,.86));
-  --head:rgba(8,14,44,.62);
-  --panel:rgba(255,255,255,.05);
-  --panel2:rgba(255,255,255,.08);
-  --pane:rgba(255,255,255,.07);
-  --line:rgba(228,193,115,.22);
-  --lineSoft:rgba(255,255,255,.11);
-  --text:#F3F1E6;
-  --dim:rgba(243,241,230,.76);
-  --faint:rgba(243,241,230,.62);
-  --gold:#E4C173;
-  --goldDim:rgba(228,193,115,.74);
-  --goldFill:linear-gradient(180deg,#EAD08B,#DEBA66);
-  --onGold:#1A1405;
-  --chip:rgba(228,193,115,.12);
-  --active:rgba(228,193,115,.15);
-  --hover:rgba(255,255,255,.08);
-  --user:rgba(52,168,134,.22);
-  --userLine:rgba(120,220,190,.4);
-  --green:#7FDDB9;
-  --warn:#F0A58A;
-  --pop:#12255A;
-  --pat:#E4C173;
-  --patOp:.14;
-  --hlc:#FFFFFF;
-  --w0:#B98A33;--w1:#E4C173;--w2:#FFF4CF;
-  --sh:rgba(0,0,0,.5);--gl:rgba(228,193,115,.3);
-  --m0:#FBE9B0;--m1:#E4C173;--m2:#B8862A;--m3:#F0D48E;--hl:rgba(255,255,255,.92);
-  --font-head:'Cormorant Upright',Georgia,serif;
-  --font-body:'Nunito',system-ui,sans-serif;
-  --font-ar:'Amiri','Scheherazade New',serif;
-  color-scheme:dark;
-}
-html.nur-light{
   --bg:linear-gradient(160deg,#F1F2FC 0%,#E8EEF9 42%,#E0F1EA 100%);
   --bgSolid:#EAF0F8;
   --side:linear-gradient(180deg,rgba(255,255,255,.88),rgba(240,248,245,.88));
@@ -71,7 +35,43 @@ html.nur-light{
   --w0:#6B4A0C;--w1:#A97A1E;--w2:#E9C46A;
   --sh:rgba(21,27,74,.28);--gl:rgba(122,86,16,.18);
   --m0:#D2A445;--m1:#9A6C14;--m2:#6B4A0C;--m3:#A97A1E;--hl:rgba(255,246,214,.95);
+  --font-head:'Cormorant Upright',Georgia,serif;
+  --font-body:'Nunito',system-ui,sans-serif;
+  --font-ar:'Amiri','Scheherazade New',serif;
   color-scheme:light;
+}
+html.nur-dark{
+  --bg:linear-gradient(160deg,#0A0F33 0%,#0E1F52 34%,#0B3D47 68%,#0C4B3F 100%);
+  --bgSolid:#0B1A45;
+  --side:linear-gradient(180deg,rgba(7,11,38,.86),rgba(7,38,40,.86));
+  --head:rgba(8,14,44,.62);
+  --panel:rgba(255,255,255,.05);
+  --panel2:rgba(255,255,255,.08);
+  --pane:rgba(255,255,255,.07);
+  --line:rgba(228,193,115,.22);
+  --lineSoft:rgba(255,255,255,.11);
+  --text:#F3F1E6;
+  --dim:rgba(243,241,230,.76);
+  --faint:rgba(243,241,230,.62);
+  --gold:#E4C173;
+  --goldDim:rgba(228,193,115,.74);
+  --goldFill:linear-gradient(180deg,#EAD08B,#DEBA66);
+  --onGold:#1A1405;
+  --chip:rgba(228,193,115,.12);
+  --active:rgba(228,193,115,.15);
+  --hover:rgba(255,255,255,.08);
+  --user:rgba(52,168,134,.22);
+  --userLine:rgba(120,220,190,.4);
+  --green:#7FDDB9;
+  --warn:#F0A58A;
+  --pop:#12255A;
+  --pat:#E4C173;
+  --patOp:.14;
+  --hlc:#FFFFFF;
+  --w0:#B98A33;--w1:#E4C173;--w2:#FFF4CF;
+  --sh:rgba(0,0,0,.5);--gl:rgba(228,193,115,.3);
+  --m0:#FBE9B0;--m1:#E4C173;--m2:#B8862A;--m3:#F0D48E;--hl:rgba(255,255,255,.92);
+  color-scheme:dark;
 }
 
 *{box-sizing:border-box;margin:0;padding:0}
@@ -119,8 +119,8 @@ a{color:inherit}
 @media (prefers-reduced-motion:reduce){.wm.combo,.wm.combo .l,.wm.combo .mac{animation:none!important}}
 
 /* ── Hero headline ───────────────────────────────────────────────────────── */
-.hl{font-family:var(--font-head);font-weight:700;color:#E4C173;letter-spacing:.012em}
-html.nur-light .hl{color:#8A5F0E}
+.hl{font-family:var(--font-head);font-weight:700;color:#8A5F0E;letter-spacing:.012em}
+html.nur-dark .hl{color:#E4C173}
 .hl .w{display:inline-block;white-space:nowrap}
 .hl .c{display:inline-block}
 @keyframes hlia{from{opacity:0;transform:translateY(.3em);filter:blur(7px)}to{opacity:1;transform:none;filter:blur(0)}}
@@ -200,8 +200,8 @@ html.nur-light .hl{color:#8A5F0E}
 }
 .nur-ph-title>:first-child{font-family:inherit!important;font-size:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;color:inherit!important}
 .nur-ph-title>:not(:first-child){font-family:var(--font-body)!important;font-size:calc(12px*var(--ts,1))!important;font-weight:500!important;letter-spacing:0!important;color:var(--dim)!important}
-:root{--mapBg:#08123A;--land:rgba(255,255,255,.1);--coast:rgba(255,255,255,.22);--ring:rgba(255,255,255,.24)}
-html.nur-light{--mapBg:#E4ECF7;--land:#FFFFFF;--coast:rgba(21,27,74,.3);--ring:rgba(21,27,74,.3)}
+:root{--mapBg:#E4ECF7;--land:#FFFFFF;--coast:rgba(21,27,74,.3);--ring:rgba(21,27,74,.3)}
+html.nur-dark{--mapBg:#08123A;--land:rgba(255,255,255,.1);--coast:rgba(255,255,255,.22);--ring:rgba(255,255,255,.24)}
 @keyframes flow{to{stroke-dashoffset:-22}}
 .flow{stroke-dasharray:5 6;animation:flow 2.2s linear infinite}
 @media (prefers-reduced-motion:reduce){.flow{animation:none}}

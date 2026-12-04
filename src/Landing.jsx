@@ -32,9 +32,11 @@ const Section = ({ id, title, children, pad = "56px 32px 24px" }) => (
 );
 
 export default function Landing() {
-  const [light, setLight] = useState(() => { try { return localStorage.getItem(KEYS.THEME) === "light"; } catch { return false; } });
+  const [light, setLight] = useState(() => { try { return localStorage.getItem(KEYS.THEME) !== "dark"; } catch { return true; } });
   useEffect(() => {
-    document.documentElement.classList.toggle("nur-light", light);
+    document.documentElement.classList.toggle("nur-dark", !light);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", light ? "#EAF0F8" : "#0A0F33");
     try { localStorage.setItem(KEYS.THEME, light ? "light" : "dark"); } catch {}
   }, [light]);
 
