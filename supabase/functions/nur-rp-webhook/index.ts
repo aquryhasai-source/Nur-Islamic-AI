@@ -6,13 +6,17 @@ import {
   buildSubscriptionUpdate,
   extractCustomerEmail,
   extractCustomerName,
+  extractRefundTargets,
   getAllowedPlanIds,
   parseCsvEnv,
+  resolveSubscriptionFromRazorpayApi,
   validatePlanPayment,
   verifySignature,
 } from "./subscription.ts";
 
 const RAZORPAY_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "";
+const RAZORPAY_KEY_ID = Deno.env.get("RAZORPAY_KEY_ID") ?? "";
+const RAZORPAY_KEY_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET") ?? "";
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const OWNER_EMAIL = Deno.env.get("FEEDBACK_RECIPIENT_EMAIL") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -120,8 +124,26 @@ Deno.serve(async (req: Request) => {
 
     // ── Refunds: revoke the licence minted by that payment / subscription ──
     if (event === "refund.processed" || event === "refund.created" || event === "payment.refunded") {
-      const pid: string | undefined = refund?.payment_id ?? payment?.id;
-      const subId: string | undefined = payment?.subscription_id ?? refund?.notes?.subscription_id;
+      const { paymentId: pid, invoiceId, subscriptionId: directSubId } = extractRefundTargets(payload);
+      let subId = directSubId;
+      if (!subId && pid) {
+        const { data: byPay } = await supabase.from("subscriptions")
+          .select("subscription_id").eq("last_payment_id", pid).maybeSingle();
+        if (byPay?.subscription_id) subId = byPay.subscription_id;
+      }
+      if (!subId && invoiceId) {
+        const { data: byInv } = await supabase.from("subscriptions")
+          .select("subscription_id").eq("last_invoice_id", invoiceId).maybeSingle();
+        if (byInv?.subscription_id) subId = byInv.subscription_id;
+      }
+      if (!subId) {
+        subId = await resolveSubscriptionFromRazorpayApi({
+          paymentId: pid,
+          invoiceId,
+          keyId: RAZORPAY_KEY_ID,
+          keySecret: RAZORPAY_KEY_SECRET,
+        });
+      }
       const nowIso = new Date().toISOString();
       let revoked = false;
 
@@ -207,7 +229,7 @@ Deno.serve(async (req: Request) => {
 
       if (!row || row.revoked_at) return reply({ received: true });
 
-      const subPatch = buildSubscriptionUpdate(subscription, "active");
+      const subPatch = buildSubscriptionUpdate(subscription, "active", undefined, payment);
       const planPeriod = DEFAULT_PRO_PLANS[planId]?.billingPeriod ?? "monthly";
       const { error: subErr } = await supabase.from("subscriptions").upsert({
         license_id: row.id,

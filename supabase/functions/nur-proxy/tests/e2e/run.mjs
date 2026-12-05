@@ -33,7 +33,6 @@ globalThis.__sb = () => ({
       case "get_islamic_texts_by_ids": return { data: (scenario.texts || []).filter(t => args.p_ids.includes(t.id)), error: null };
       case "hit_rate_limit": return { data: true, error: null };
       case "consume_quota": return { data: [{ allowed: true, used: 1 }], error: null };
-      case "consume_quotas": return { data: [{ allowed: true }], error: null };
       case "bind_device_key": return { data: "ok", error: null };
       case "get_user_fiqh_preference": return { data: [], error: null };
       default: return { data: null, error: null };

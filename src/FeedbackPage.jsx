@@ -169,7 +169,7 @@ export default function FeedbackPage({ onBack, onOpenSidebar, lightMode, textSiz
                 </a>
               </section>
               <div style={{ textAlign:"center", fontSize:`${12.5*ts}px`, fontWeight:500, lineHeight:1.8, color:"var(--faint)" }}>
-                NŪR is in Beta — your feedback directly shapes what gets built next.
+                Your feedback directly shapes what gets built next in NŪR.
                 <div lang="ar" dir="rtl" style={{ marginTop:"4px", fontFamily:"var(--font-ar)", fontSize:`${20*ts}px`, color:gold }}>بَارَكَ اللَّهُ فِيكَ</div>
               </div>
             </div>
@@ -297,7 +297,7 @@ export default function FeedbackPage({ onBack, onOpenSidebar, lightMode, textSiz
         </a>
 
         <div style={{ textAlign:"center", marginTop:"32px", color:textDim, fontSize:`${11*textSize}px`, lineHeight:1.8 }}>
-          NŪR is in Beta — your feedback directly shapes what gets built next.<br/>
+          Your feedback directly shapes what gets built next in NŪR.<br/>
           <span style={{ color:gold }}>بَارَكَ اللَّهُ فِيكَ</span>
         </div>
 

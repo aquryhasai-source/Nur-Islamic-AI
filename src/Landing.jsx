@@ -198,7 +198,7 @@ export default function Landing() {
         <div style={{ display:"flex", justifyContent:"center", marginTop:"2px" }}>
           <svg aria-hidden="true" width="240" height="18" viewBox="0 0 240 18" fill="none" style={{ stroke:"var(--gold)" }} strokeWidth="1.2" strokeLinecap="round"><path d="M6 9H44" opacity=".25"/><path d="M44 9H80" opacity=".5"/><path d="M80 9H106" opacity=".9"/><path d="M120 3 126 9 120 15 114 9Z" style={{ fill:"var(--gold)", fillOpacity:.25 }}/><path d="M134 9H160" opacity=".9"/><path d="M160 9H196" opacity=".5"/><path d="M196 9H234" opacity=".25"/></svg>
         </div>
-        <div style={{ display:"inline-flex", alignItems:"center", gap:"8px", marginTop:"12px", border:"1px solid var(--line)", background:"var(--chip)", borderRadius:"20px", padding:"5px 13px", fontSize:"12px", fontWeight:600, color:"var(--gold)" }}>Beta · Free while we grow</div>
+        <div style={{ display:"inline-flex", alignItems:"center", gap:"8px", marginTop:"12px", border:"1px solid var(--line)", background:"var(--chip)", borderRadius:"20px", padding:"5px 13px", fontSize:"12px", fontWeight:600, color:"var(--gold)" }}>Grounded in Quran &amp; Hadith</div>
         <Headline/>
         <p style={{ margin:"14px auto 0", maxWidth:"580px", fontSize:"17px", lineHeight:1.55, color:"var(--dim)" }}>
           Ask about the Quran, Hadith or daily practice.<br/>Every answer links to the verses and narrations behind it.
@@ -360,7 +360,7 @@ export default function Landing() {
 
       {/* PRICING */}
       <section id="plans" style={{ position:"relative", zIndex:1, maxWidth:MAXW, width:"100%", margin:"0 auto", padding:`36px ${PAD} 0` }}>
-        <SectionHead title="Pricing" subtitle="Free to use, Pro for unlimited questions and an ad-free experience."/>
+        <SectionHead title="Pricing" subtitle="Free to use, Pro for unlimited questions and supporting NŪR."/>
         <div style={{ marginTop:"16px", display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,320px),1fr))", gap:"16px" }}>
           <div className="nur-lcard" style={{ border:"1px solid var(--lineSoft)", background:"var(--panel)", borderRadius:"20px", padding:"22px 24px", display:"flex", flexDirection:"column", justifyContent:"space-between", gap:"18px" }}>
             <div>
@@ -372,7 +372,7 @@ export default function Landing() {
                 </div>
               </div>
               <ul style={{ margin:"14px 0 0", padding:0, listStyle:"none", display:"flex", flexDirection:"column", gap:"9px", fontSize:"14px", color:"var(--dim)" }}>
-                {["All Qur'an, Hadith & daily tools","15 AI questions per day","Supported by a small ad"].map(item => (
+                {["All Qur'an, Hadith & daily tools","10 AI questions per day","Clean, ad-free experience"].map(item => (
                   <li key={item} style={{ display:"flex", alignItems:"center", gap:"8px" }}>
                     <span style={{ color:"var(--green)", display:"inline-flex" }}><Icon n="check" size={14}/></span>{item}
                   </li>
@@ -388,7 +388,7 @@ export default function Landing() {
             <div>
               <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:"8px" }}>
                 <h3 className="hd" style={{ fontSize:"24px", color:"var(--gold)" }}>Pro</h3>
-                <span style={{ fontSize:"11px", fontWeight:700, letterSpacing:"0.6px", textTransform:"uppercase", padding:"3px 10px", borderRadius:"10px", background:"var(--chip)", border:"1px solid var(--line)", color:"var(--gold)" }}>Unlimited · Ad-free</span>
+                <span style={{ fontSize:"11px", fontWeight:700, letterSpacing:"0.6px", textTransform:"uppercase", padding:"3px 10px", borderRadius:"10px", background:"var(--chip)", border:"1px solid var(--line)", color:"var(--gold)" }}>Unlimited</span>
               </div>
               <div style={{ marginTop:"10px", display:"grid", gridTemplateColumns:"1fr 1fr", gap:"10px", padding:"10px 0", borderTop:"1px solid var(--lineSoft)", borderBottom:"1px solid var(--lineSoft)" }}>
                 {[["India","₹99"],["International","$2.99"]].map(([label, amt]) => (
@@ -402,7 +402,7 @@ export default function Landing() {
                 ))}
               </div>
               <ul style={{ margin:"12px 0 0", padding:0, listStyle:"none", display:"flex", flexDirection:"column", gap:"8px", fontSize:"14px", color:"var(--dim)" }}>
-                {["No ads · no daily question limit","Everything in Free · monthly, cancel anytime"].map(item => (
+                {["Unlimited AI questions · up to 3 devices","Everything in Free · monthly, cancel anytime"].map(item => (
                   <li key={item} style={{ display:"flex", alignItems:"center", gap:"8px" }}>
                     <span style={{ color:"var(--gold)", display:"inline-flex" }}><Icon n="check" size={14}/></span>{item}
                   </li>

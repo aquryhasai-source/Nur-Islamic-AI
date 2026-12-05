@@ -135,6 +135,7 @@ export function buildSubscriptionUpdate(
   sub: any,
   status: SubscriptionStatus,
   nowIso = new Date().toISOString(),
+  payment?: any,
 ): Record<string, unknown> {
   const patch: Record<string, unknown> = {
     status,
@@ -144,5 +145,60 @@ export function buildSubscriptionUpdate(
   const end = toIsoFromUnixSeconds(sub?.current_end) ?? toIsoFromUnixSeconds(sub?.charge_at);
   if (start) patch.current_period_start = start;
   if (end) patch.current_period_end = end;
+  if (typeof payment?.id === "string" && payment.id.trim()) patch.last_payment_id = payment.id.trim();
+  if (typeof payment?.invoice_id === "string" && payment.invoice_id.trim()) patch.last_invoice_id = payment.invoice_id.trim();
   return patch;
+}
+
+export function extractRefundTargets(payload: any): { paymentId?: string; invoiceId?: string; subscriptionId?: string } {
+  const refund = payload?.payload?.refund?.entity;
+  const payment = payload?.payload?.payment?.entity;
+  const subscription = payload?.payload?.subscription?.entity;
+  const rawPid = refund?.payment_id ?? payment?.id;
+  const paymentId = typeof rawPid === "string" && rawPid.trim() ? rawPid.trim() : undefined;
+  const rawInv = payment?.invoice_id ?? refund?.invoice_id;
+  const invoiceId = typeof rawInv === "string" && rawInv.trim() ? rawInv.trim() : undefined;
+  const rawSub = payment?.subscription_id ?? subscription?.id ?? refund?.notes?.subscription_id ?? payment?.notes?.subscription_id;
+  const subscriptionId = typeof rawSub === "string" && rawSub.trim() ? rawSub.trim() : undefined;
+  return { paymentId, invoiceId, subscriptionId };
+}
+
+/**
+ * Fallback lookup against Razorpay REST API when a refund webhook payload omits subscription_id.
+ * Razorpay subscription payments link through invoice_id -> invoice.subscription_id.
+ */
+export async function resolveSubscriptionFromRazorpayApi(opts: {
+  paymentId?: string;
+  invoiceId?: string;
+  keyId?: string;
+  keySecret?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<string | undefined> {
+  const { paymentId, invoiceId, keyId, keySecret } = opts;
+  if (!keyId || !keySecret || (!paymentId && !invoiceId)) return undefined;
+  const doFetch = opts.fetchImpl ?? fetch;
+  const auth = `Basic ${btoa(`${keyId}:${keySecret}`)}`;
+  const headers = { Authorization: auth };
+
+  try {
+    let invId = invoiceId;
+    if (!invId && paymentId) {
+      const pRes = await doFetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, { headers });
+      if (pRes.ok) {
+        const pJson = await pRes.json();
+        if (typeof pJson?.subscription_id === "string" && pJson.subscription_id.trim()) return pJson.subscription_id.trim();
+        if (typeof pJson?.invoice_id === "string" && pJson.invoice_id.trim()) invId = pJson.invoice_id.trim();
+      }
+    }
+    if (invId) {
+      const iRes = await doFetch(`https://api.razorpay.com/v1/invoices/${encodeURIComponent(invId)}`, { headers });
+      if (iRes.ok) {
+        const iJson = await iRes.json();
+        if (typeof iJson?.subscription_id === "string" && iJson.subscription_id.trim()) return iJson.subscription_id.trim();
+      }
+    }
+  } catch {
+    // Non-fatal: caller falls back to owner alert if subscription still cannot be resolved.
+  }
+  return undefined;
 }

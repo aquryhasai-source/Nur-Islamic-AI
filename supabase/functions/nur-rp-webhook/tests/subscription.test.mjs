@@ -7,7 +7,9 @@ import {
   buildSubscriptionUpdate,
   extractCustomerEmail,
   extractCustomerName,
+  extractRefundTargets,
   getAllowedPlanIds,
+  resolveSubscriptionFromRazorpayApi,
   toIsoFromUnixSeconds,
   validatePlanPayment,
   verifySignature,
@@ -70,4 +72,76 @@ test("verifySignature validates HMAC-SHA256 hex signature and fails closed", asy
   assert.equal(await verifySignature(body, sig, secret), true);
   assert.equal(await verifySignature(body, "bad", secret), false);
   assert.equal(await verifySignature(body, sig, ""), false);
+});
+
+test("extractRefundTargets resolves paymentId, invoiceId, and subscriptionId across Razorpay payload shapes", () => {
+  assert.deepEqual(
+    extractRefundTargets({
+      payload: {
+        refund: { entity: { id: "rfnd_1", payment_id: "pay_1" } },
+        payment: { entity: { id: "pay_1", invoice_id: "inv_1", subscription_id: "sub_from_pay" } },
+      },
+    }),
+    { paymentId: "pay_1", invoiceId: "inv_1", subscriptionId: "sub_from_pay" },
+  );
+
+  assert.deepEqual(
+    extractRefundTargets({
+      payload: {
+        refund: { entity: { id: "rfnd_2", payment_id: "pay_2" } },
+        subscription: { entity: { id: "sub_from_sub" } },
+      },
+    }),
+    { paymentId: "pay_2", invoiceId: undefined, subscriptionId: "sub_from_sub" },
+  );
+
+  assert.deepEqual(
+    extractRefundTargets({
+      payload: {
+        refund: { entity: { id: "rfnd_3", payment_id: "pay_3", notes: { subscription_id: "sub_from_note" } } },
+      },
+    }),
+    { paymentId: "pay_3", invoiceId: undefined, subscriptionId: "sub_from_note" },
+  );
+
+  assert.deepEqual(
+    extractRefundTargets({
+      payload: { payment: { entity: { id: "pay_once" } } },
+    }),
+    { paymentId: "pay_once", invoiceId: undefined, subscriptionId: undefined },
+  );
+});
+
+test("buildSubscriptionUpdate records last_payment_id and last_invoice_id when payment is provided", () => {
+  const patch = buildSubscriptionUpdate(
+    { current_start: 1700000000, current_end: 1702592000 },
+    "active",
+    "2026-01-01T00:00:00.000Z",
+    { id: "pay_123", invoice_id: "inv_456" },
+  );
+  assert.equal(patch.last_payment_id, "pay_123");
+  assert.equal(patch.last_invoice_id, "inv_456");
+});
+
+test("resolveSubscriptionFromRazorpayApi resolves subscription_id via invoice or payment lookup", async () => {
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    if (url.includes("/payments/pay_1")) {
+      return new Response(JSON.stringify({ id: "pay_1", invoice_id: "inv_1" }), { status: 200 });
+    }
+    if (url.includes("/invoices/inv_1")) {
+      return new Response(JSON.stringify({ id: "inv_1", subscription_id: "sub_99" }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  assert.equal(
+    await resolveSubscriptionFromRazorpayApi({ invoiceId: "inv_1", keyId: "rzp_test", keySecret: "sec", fetchImpl: fakeFetch }),
+    "sub_99",
+  );
+  assert.equal(
+    await resolveSubscriptionFromRazorpayApi({ paymentId: "pay_1", keyId: "rzp_test", keySecret: "sec", fetchImpl: fakeFetch }),
+    "sub_99",
+  );
+  assert.equal(calls.length, 3);
 });

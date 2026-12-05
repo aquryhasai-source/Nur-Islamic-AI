@@ -86,7 +86,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <Row label="Network Address (Abuse Protection)" desc="To stop abuse we apply short rate limits per network address. Your address is turned into a scrambled (keyed-hash) code before anything is stored, and those records are deleted automatically after 2 days. As with any website, our servers and hosting providers can see your IP address while handling a request."/>
           <Row label="Anonymous Usage Events" desc="Basic events tied to your Device ID: which pages and tabs you open, whether you installed the app or turned on notifications, your choice on the first-visit notice, whether Pro is active, your light or dark theme, and for AI questions the model that answered and a general topic label such as &quot;patience&quot; (never the text of your question). Deleted automatically after 90 days."/>
           <Row label="Error Reports" desc="If the app hits an error, we receive a short error message (up to 500 characters) with your Device ID and the date, so we can fix bugs. We keep these only for debugging and delete them on request."/>
-          <Row label="Pro Purchase and Licence" desc="If you buy Pro, Razorpay sends us your email address and a payment reference. We store them with your unlock code so we can email you the code, restore Pro if you reinstall, and cancel the licence if the payment is refunded. We also record which devices (up to 3) have activated the code. Your unlock code is saved in your browser to switch Pro on. We never see or store your card details."/>
+          <Row label="Pro Purchase and Licence" desc="If you subscribe to Pro, Razorpay sends us your email address, a payment reference, and your subscription status and billing period. We store them with your unlock code so we can email you the code, verify active subscriptions, restore Pro if you reinstall, and revoke the licence if a payment is refunded or halted. We also record which devices (up to 3) have activated the code. Your unlock code is saved in your browser to switch Pro on. We never see or store your card details."/>
           <Row label="Feedback" desc="If you send feedback we store your message, its category, your browser type and your Device ID. Your email address is stored only if you choose to give one so we can reply; you can skip it. Feedback is delivered to us by email through Resend." last/>
         </Section>
 
@@ -102,7 +102,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
         </Section>
 
         <Section title="AI Questions & Answers">
-          <Row label="How Your Question Is Answered" desc="Your question, plus up to the previous 12 messages of the conversation (each cut to 4,000 characters), is sent to our server. The server searches our own Quran database and a public Hadith collection for passages related to your question, then sends your conversation and those passages to the Groq AI service, which writes the answer. Hadith lookups carry only a collection name and number, never your question. References in the answer that do not match a passage we found are removed."/>
+          <Row label="How Your Question Is Answered" desc="Your question, plus up to the previous 12 messages of the conversation (each cut to 4,000 characters), is sent to our server. To find relevant Quran verses and Hadith, the server turns your question into a numerical search vector using an embedding service (Google Gemini or OpenAI) and queries our semantic index (Qdrant Cloud, which stores only numerical vectors and passage IDs, never your question text or personal data) alongside our Quran and Hadith database in Supabase. It then sends your conversation and those retrieved passages to the Groq AI service, which writes the answer. References in the answer that do not match a passage we found are removed."/>
           <Row label="Ready-Made Answers" desc="Common questions about NŪR itself, such as who made it, what Pro costs, how to redeem a code or how your data is handled, are answered from a fixed set of pre-written answers on our server. Those questions are not sent to Groq."/>
           <Row label="Age-Appropriate Answers" desc="Your year of birth never leaves your device. If it shows you are under 18, we add a short note such as &quot;the person asking is a teenager&quot; in front of your question so the answer suits your age."/>
           <Row label="What We Save" desc="Simple, general questions and their answers may be saved with your Device ID, the AI model used, the passages cited and version numbers. We use them only to check and improve answer quality. They are not used to answer other people, are not shown publicly, and cannot be read from the app or your browser. They are deleted automatically after 90 days. A question is not saved when our automatic filter judges it to be complex, personal or time-sensitive, but it is still sent to Groq so it can be answered."/>
@@ -115,13 +115,14 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <P>✗ &nbsp;Your precise GPS location unless you turn on prayer-time notifications — in that case the city or coordinates you chose are kept with your notification subscription so alerts arrive at the right time (turn notifications off to remove it)</P>
           <P>✗ &nbsp;Card or other payment details (handled entirely by our payment providers)</P>
           <P>✗ &nbsp;Your chat history. It stays on your device; only the filtered questions described above are saved</P>
-          <P>✗ &nbsp;Cookies or trackers of our own. The free version shows an ad banner from Adsterra, which may use its own cookies or identifiers; Pro removes the ads</P>
+          <P>✗ &nbsp;Cookies, ads or tracking scripts of our own or from third-party ad networks</P>
           <P last>✗ &nbsp;Anything we sell or share for advertising</P>
         </Section>
 
         <Section title="Third-Party Services">
           <P>NŪR uses trusted third-party services to deliver its features. Only the minimum information necessary for each feature is shared with them, and each handles it under its own terms.</P>
           <P>· <strong style={{ color:textClr }}>Groq (AI answers)</strong> — receives your conversation and the Quran and Hadith passages we retrieved, to write the answer.</P>
+          <P>· <strong style={{ color:textClr }}>Embeddings &amp; Qdrant Cloud (semantic search)</strong> — your question text is converted into a numerical vector by our configured embedding provider (Google Gemini or OpenAI) and matched against Qdrant Cloud (which holds only passage IDs and numerical vectors, no scripture text or personal data).</P>
           <P>· <strong style={{ color:textClr }}>Supabase (database and server functions)</strong> — stores the records described above. Our database is hosted in Mumbai, India.</P>
           <P>· <strong style={{ color:textClr }}>Vercel (hosting)</strong> — serves the app and sees standard request details such as your IP address and browser type.</P>
           <P>· <strong style={{ color:textClr }}>Prayer times, calendar &amp; location</strong> — Aladhan (prayer times and Hijri dates), Open-Meteo (city search) and OpenStreetMap Nominatim (turning coordinates into a place name). Your city or coordinates go to them directly from your browser when you use these features. We do not store them unless you turn on notifications.</P>
@@ -147,7 +148,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <Row label="Daily message counts and device records" desc="Kept so your daily limit and device checks keep working. Removed on request."/>
           <Row label="Error reports and feedback" desc="Kept only as long as they are useful for fixing bugs and replying to you. Removed on request."/>
           <Row label="Notification subscription" desc="Kept until you turn notifications off or your device stops accepting alerts."/>
-          <Row label="Pro licence records" desc="Kept for as long as your licence is active, so Pro can be restored if you reinstall." last/>
+          <Row label="Pro licence and subscription records" desc="Kept for as long as your subscription or licence is active, so renewal status can be verified and Pro can be restored if you reinstall." last/>
         </Section>
 
         <Section title="Children's Privacy">
@@ -169,7 +170,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
   if (docked) {
     const ts = textSize || 1;
     return (
-      <LegalLayout title="Privacy Policy" updated="Last updated: 9 November 2026" toc={TOC} textSize={textSize}>
+      <LegalLayout title="Privacy Policy" updated="Last updated: 6 December 2026" toc={TOC} textSize={textSize}>
         <div className="card" style={{ padding:"24px 28px", marginBottom:"20px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", color:gold }}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.4 7 9 4.2-1.6 7-4.8 7-9V6l-7-2.5Z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>
@@ -204,7 +205,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
 
       <div style={{ flex:1, overflowY:"auto", padding:"24px 20px 52px" }}>
 
-        <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginBottom:"20px" }}>Last updated: 9 November 2026</div>
+        <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginBottom:"20px" }}>Last updated: 6 December 2026</div>
 
         <div style={{ background:goldFaint, border:`1px solid ${goldBdr}`, borderRadius:"14px", padding:"16px 18px", marginBottom:"24px" }}>
           <div style={{ color:gold, fontFamily:"var(--font-head)", fontSize:`${15 * textSize}px`, fontWeight:700, marginBottom:"6px" }}>Our Commitment</div>

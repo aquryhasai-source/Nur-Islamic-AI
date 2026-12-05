@@ -10,6 +10,7 @@ import { qdrantConfigFromEnv, createQdrantClient } from "./qdrant.ts";
 import { embeddingProviderFromEnv } from "./embeddings.ts";
 import { HADITH_COLLECTION_LABELS, mapQuranResults, mapHadithResults } from "./evidenceMap.ts";
 import { UsageTracker } from "./usage.ts";
+import { isSubscriptionActive } from "./proAccess.ts";
 import {
   CONCEPT_SYSTEM_PROMPT, buildConceptUserMessage, parseConcepts, buildLexicalQueries, conceptStems,
   filterByConcepts, intentFromConcepts, type Concepts,
@@ -173,7 +174,7 @@ const FA_QS: FAQEntry[] = [
     question: "is nur free or paid",
     aliases: ["what is nur pro", "how much does pro cost", "what do i get with pro", "is nur completely free"],
     keywords: ["free", "pro", "cost", "price", "paid", "subscription", "limit"],
-    answer: "NŪR is free to use with a daily limit of 15 AI reflection messages. NŪR Pro is a monthly subscription (₹99 per month in India, $2.99 per month elsewhere) that gives unlimited AI reflections and an ad-free experience. It renews every month until you cancel."
+    answer: "NŪR is free to use with a daily limit of 10 AI reflection messages. NŪR Pro is a monthly subscription (₹99 per month in India, $2.99 per month elsewhere) that gives unlimited AI reflections for normal personal use and supports NŪR's ongoing development. It renews every month until you cancel."
   },
   {
     id: "faq_pricing_unlock_code",
@@ -1241,7 +1242,7 @@ function normalizeQuestion(raw: string): string {
 }
 
 // Rate limiting, auth, quota functions (unchanged from v63)
-const FREE_DAILY_LIMIT = 15;
+const FREE_DAILY_LIMIT = 10;
 const UTC_DAY_SAFETY_CAP = 30;
 const PRO_DAILY_CAP = 200;
 const MAX_DEVICES_PER_LICENCE = 3;
@@ -1329,6 +1330,8 @@ async function verifyJwt(token: string): Promise<{ sub: string } | null> {
     const payload = JSON.parse(base64urlDecode(payloadB64));
     if (header.alg !== "RS256") return null;
     if (!payload.sub || typeof payload.sub !== "string") return null;
+    const expectedIss = `${SUPABASE_URL.replace(/\/+$/, "")}/auth/v1`;
+    if (payload.iss !== expectedIss) return null;
     if (typeof payload.exp === "number" && payload.exp < Date.now() / 1000) return null;
     if (typeof payload.iat === "number" && payload.iat > Date.now() / 1000 + 300) return null;
     const jwksRes = await fetch(`${SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
@@ -1462,13 +1465,7 @@ Deno.serve(async (req: Request) => {
         .in("license_id", licenseIds);
       const subByLicense = new Map((subRows ?? []).map((s: any) => [s.license_id, s]));
       const now = new Date();
-      isUnlocked = licenseIds.some((id: string) => {
-        const subRow = subByLicense.get(id);
-        if (!subRow) return true; // old lifetime license or one-time grant
-        const isActive = subRow.status === "active";
-        const notExpired = !subRow.current_period_end || new Date(subRow.current_period_end) > now;
-        return isActive && notExpired;
-      });
+      isUnlocked = licenseIds.some((id: string) => isSubscriptionActive(subByLicense.get(id), now));
     }
 
     const usageDate = resolveUsageDate(local_date);
@@ -1476,23 +1473,24 @@ Deno.serve(async (req: Request) => {
 
     if (!isUnlocked) {
       if (await limited(`chat:ipday:${ipH}`, 86400, 150)) {
-        return reply({ error: "Daily limit reached", remaining: 0 }, 429);
+        return reply({ error: "Daily limit reached", remaining: 0, unlocked: false }, 429);
       }
       const { data: q, error: qErr } = await supabase.rpc("consume_quota", { p_device: quotaIdentity, p_date: usageDate, p_limit: FREE_DAILY_LIMIT });
       if (qErr) throw qErr;
       const row = Array.isArray(q) ? q[0] : q;
-      if (!row?.allowed) return reply({ error: "Daily limit reached", remaining: 0 }, 429);
+      if (!row?.allowed) return reply({ error: "Daily limit reached", remaining: 0, unlocked: false }, 429);
       reserved.free = [quotaIdentity, usageDate];
       remaining = Math.max(0, FREE_DAILY_LIMIT - (row.used ?? FREE_DAILY_LIMIT));
 
       const { data: u } = await supabase.rpc("consume_quota", { p_device: quotaIdentity, p_date: `u:${utcDate(0)}`, p_limit: UTC_DAY_SAFETY_CAP });
       const urow = Array.isArray(u) ? u[0] : u;
-      if (!urow?.allowed) { await refund(); return reply({ error: "Daily limit reached", remaining: 0 }, 429); }
+      if (!urow?.allowed) { await refund(); return reply({ error: "Daily limit reached", remaining: 0, unlocked: false }, 429); }
       reserved.utc = [quotaIdentity, `u:${utcDate(0)}`];
     } else {
-      const { data: p } = await supabase.rpc("consume_quotas", { p_device: quotaIdentity, p_date: `p:${utcDate(0)}`, p_limit: PRO_DAILY_CAP });
+      const { data: p, error: pErr } = await supabase.rpc("consume_quota", { p_device: quotaIdentity, p_date: `p:${utcDate(0)}`, p_limit: PRO_DAILY_CAP });
+      if (pErr) throw pErr;
       const prow = Array.isArray(p) ? p[0] : p;
-      if (!prow?.allowed) return reply({ error: "Daily limit reached", remaining: 0 }, 429);
+      if (!prow?.allowed) return reply({ error: "Daily fair-use limit reached for today. Please try again tomorrow.", remaining: 0, unlocked: true }, 429);
       reserved.pro = [quotaIdentity, `p:${utcDate(0)}`];
     }
 

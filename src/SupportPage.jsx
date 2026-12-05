@@ -61,7 +61,7 @@ export default function SupportPage({ onBack, onOpenSidebar, lightMode, textSize
               <button className="pc" onClick={() => navigateTo && navigateTo("getpro")}
                 style={{ display:"flex", alignItems:"center", gap:"12px", width:"100%", height:"54px", padding:"0 18px", borderRadius:"14px", border:"1px solid var(--line)", background:goldFaint, color:gold, fontFamily:"inherit", fontSize:`${14*ts}px`, fontWeight:700, cursor:"pointer", textAlign:"left" }}>
                 <Ico size={18}><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9-4.3-4.1 5.9-.8L12 3.5Z"/></Ico>
-                <span style={{ flex:1 }}>Looking to remove ads? See Pro</span>
+                <span style={{ flex:1 }}>Want unlimited AI reflections? See Pro</span>
                 <Ico size={16}><path d="m9 6 6 6-6 6"/></Ico>
               </button>
             </div>
@@ -115,7 +115,7 @@ export default function SupportPage({ onBack, onOpenSidebar, lightMode, textSize
 
         <button onClick={() => navigateTo && navigateTo("getpro")}
           style={{ background:"none", border:"none", color:gold, fontSize:`${12.5*textSize}px`, cursor:"pointer", textDecoration:"underline", fontFamily:"inherit" }}>
-          Looking to remove ads? See Pro
+          Want unlimited AI reflections? See Pro
         </button>
       </div>
     </div>

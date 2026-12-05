@@ -1,11 +1,7 @@
 import { useState, useEffect } from "react";
-import { PROXY_URL, KEYS, deviceHeaders } from "./utils.js";
+import { PROXY_URL, SUBSCRIPTION_URL, KEYS, deviceHeaders } from "./utils.js";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
-
-// Razorpay monthly subscription links (Domestic ₹99/mo & International $2.99/mo)
-const RZ_INTL_URL  = "https://rzp.io/rzp/H6s3Q15";
-const RZ_INDIA_URL = "https://rzp.io/rzp/ITRuZMm";
 
 const PIco = ({ d, size = 18, sw = 1.8 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d}/></svg>
@@ -13,17 +9,19 @@ const PIco = ({ d, size = 18, sw = 1.8 }) => (
 const MOON = "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z";
 
 const PRO_FEATURES = [
-  { svg: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 1 0 0-17ZM6 6l12 12", label: "Remove all ads — a clean, distraction-free experience" },
   { svg: "M12 12c-1.5-2.2-3-3.5-4.8-3.5a3.5 3.5 0 1 0 0 7c1.8 0 3.3-1.3 4.8-3.5Zm0 0c1.5 2.2 3 3.5 4.8 3.5a3.5 3.5 0 1 0 0-7c-1.8 0-3.3 1.3-4.8 3.5Z", label: "Unlimited AI reflections daily" },
+  { svg: "M4 6.5h16v10H4zM8 19.5h8", label: "Use one Pro code across up to 3 devices" },
   { svg: "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.4A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z", label: "Support NŪR's ongoing development" },
   { svg: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z", label: "Priority access to new features" },
 ];
 
 export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnlocked, setRemaining, deviceId, lightMode, textSize = 1 }) {
-  const [isIndia,      setIsIndia]      = useState(false);
-  const [unlockCode,   setUnlockCode]   = useState("");
-  const [unlockStatus, setUnlockStatus] = useState("idle");
-  const [unlockError,  setUnlockError]  = useState("");
+  const [isIndia,        setIsIndia]        = useState(false);
+  const [unlockCode,     setUnlockCode]     = useState("");
+  const [unlockStatus,   setUnlockStatus]   = useState("idle");
+  const [unlockError,    setUnlockError]    = useState("");
+  const [checkoutStatus, setCheckoutStatus] = useState("idle");
+  const [checkoutError,  setCheckoutError]  = useState("");
   const docked = useMedia(DOCK_QUERY);   // website view
 
   const gold = "var(--gold)";
@@ -68,14 +66,42 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
     }
   };
 
-  const payUrl  = isIndia ? RZ_INDIA_URL : RZ_INTL_URL;
+  const startCheckout = async () => {
+    if (checkoutStatus === "loading") return;
+    setCheckoutStatus("loading");
+    setCheckoutError("");
+    const win = window.open("about:blank", "_blank");
+    try {
+      const res = await fetch(SUBSCRIPTION_URL, {
+        method: "POST",
+        headers: deviceHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ device_id: deviceId, region: isIndia ? "india" : "intl" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.short_url) {
+        if (win) win.close();
+        setCheckoutError(data.error || "Could not open checkout. Try again.");
+        setCheckoutStatus("error");
+        return;
+      }
+      if (win) {
+        win.opener = null;
+        win.location.href = data.short_url;
+      } else {
+        window.location.assign(data.short_url);
+      }
+      setCheckoutStatus("idle");
+    } catch {
+      if (win) win.close();
+      setCheckoutError("Connection error. Try again.");
+      setCheckoutStatus("error");
+    }
+  };
+
   const price   = isIndia ? "₹99"   : "$2.99";
   const payNote = isIndia ? "UPI · Cards · Net Banking · Wallets" : "Cards · Worldwide";
-  const payReady = !!payUrl;
-  const ctaProps = payReady
-    ? { href: payUrl, target: "_blank", rel: "noreferrer" }
-    : { "aria-disabled": true, tabIndex: -1, onClick: e => e.preventDefault() };
-  const ctaNote = payReady ? payNote : "Subscriptions opening soon";
+  const busyCheckout = checkoutStatus === "loading";
+  const ctaNote = busyCheckout ? "Preparing secure checkout…" : payNote;
 
 
   // ── Website view (>=1024px): two-column layout per the approved desktop design ──
@@ -97,7 +123,7 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
         <div className="nur-ph" style={{ display:"flex", alignItems:"center", padding:"12px 16px", flexShrink:0 }}>
           <div className="nur-ph-title" style={{ flex:1 }}>
             <span>Get Pro</span>
-            <span style={{ display:"block" }}><span style={{ display:"block", marginTop:"8px", fontSize:"calc(13.5px * var(--ts, 1))", fontWeight:500, color:"var(--dim)" }}>Monthly subscription. No ads, no daily limit.</span></span>
+            <span style={{ display:"block" }}><span style={{ display:"block", marginTop:"8px", fontSize:"calc(13.5px * var(--ts, 1))", fontWeight:500, color:"var(--dim)" }}>Monthly subscription. Unlimited daily reflections.</span></span>
           </div>
         </div>
 
@@ -121,7 +147,7 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
                   <span className="lbl" style={{ textAlign:"center" }}>Free</span>
                   <span className="lbl" style={{ textAlign:"center", color:gold }}>Pro</span>
                 </div>
-                {[["Prayer times, Qibla, calendar","Included","Included"],["Quran, Hadith, bookmarks","Included","Included"],["AI reflections","Daily limit","Unlimited"],["Advertising","Shown","None"]].map(([a,b,c]) => (
+                {[["Prayer times, Qibla, calendar","Included","Included"],["Quran, Hadith, bookmarks","Included","Included"],["AI reflections","10 per day","Unlimited"],["Active devices","1 browser","Up to 3"]].map(([a,b,c]) => (
                   <div key={a} style={{ display:"grid", gridTemplateColumns:"minmax(0,1fr) 140px 140px", alignItems:"center", minHeight:"46px", borderTop:"1px solid var(--lineSoft)", fontSize:fs(13.5) }}>
                     <span style={{ padding:"0 20px", fontWeight:600 }}>{a}</span>
                     <span style={{ textAlign:"center", color:textDim }}>{b}</span>
@@ -134,17 +160,18 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
             {/* Hero */}
             <section className="card" style={{ padding:"34px 32px 30px", textAlign:"center", background:"linear-gradient(160deg, var(--active), var(--panel))" }}>
               <div style={{ fontFamily:"var(--font-head)", fontWeight:700, fontSize:fs(46), lineHeight:1, letterSpacing:"8px", color:gold, paddingLeft:"8px" }}>NŪR</div>
-              <div className="lbl" style={{ marginTop:"12px", letterSpacing:"3px" }}>Ad‑Free · Unlimited</div>
+              <div className="lbl" style={{ marginTop:"12px", letterSpacing:"3px" }}>Unlimited Reflections</div>
               <div lang="ar" dir="rtl" style={{ marginTop:"26px", fontFamily:"var(--font-ar)", fontSize:fs(36), lineHeight:1.5, color:gold }}>طَلَبُ الْعِلْمِ فَرِيضَةٌ</div>
               <div style={{ marginTop:"4px", fontSize:fs(12.5), fontWeight:500, color:"var(--faint)" }}>"Seeking knowledge is an obligation" — Ibn Mājah</div>
               <div style={{ margin:"20px auto 0", maxWidth:"400px", fontSize:fs(14), fontWeight:500, lineHeight:1.75, color:textDim }}>
-                All features are free. Pro removes ads and lifts the daily chat limit — a monthly subscription that supports NŪR's ongoing development.
+                All core features are free. Pro lifts the daily chat limit for unlimited reflections — a monthly subscription that supports NŪR's ongoing development.
               </div>
-              <a {...ctaProps} className="gp-cta"
-                style={{ margin:"28px auto 0", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"4px", width:"100%", maxWidth:"340px", minHeight:"74px", boxSizing:"border-box", borderRadius:"20px", background:"var(--goldFill)", color:"var(--onGold)", textDecoration:"none", boxShadow:"0 10px 30px -12px var(--gold)", fontFamily:"var(--font-body)", opacity:payReady?1:0.55, cursor:payReady?"pointer":"not-allowed" }}>
-                <span style={{ display:"flex", alignItems:"center", gap:"9px", fontSize:fs(18), fontWeight:700 }}><Ico d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/>Go Ad‑Free — {price}/month</span>
+              <button type="button" onClick={startCheckout} disabled={busyCheckout} className="gp-cta"
+                style={{ margin:"28px auto 0", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"4px", width:"100%", maxWidth:"340px", minHeight:"74px", boxSizing:"border-box", border:"none", borderRadius:"20px", background:"var(--goldFill)", color:"var(--onGold)", boxShadow:"0 10px 30px -12px var(--gold)", fontFamily:"var(--font-body)", opacity:busyCheckout?0.7:1, cursor:busyCheckout?"wait":"pointer" }}>
+                <span style={{ display:"flex", alignItems:"center", gap:"9px", fontSize:fs(18), fontWeight:700 }}><Ico d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/>Upgrade to Pro — {price}/month</span>
                 <span style={{ fontSize:fs(11.5), fontWeight:500, opacity:0.8 }}>{ctaNote}</span>
-              </a>
+              </button>
+              {checkoutError && <div style={{ marginTop:"10px", fontSize:fs(12.5), fontWeight:600, color:"var(--warn)" }}>{checkoutError}</div>}
               <div style={{ marginTop:"14px", display:"flex", alignItems:"center", justifyContent:"center", gap:"7px", fontSize:fs(12), fontWeight:500, color:"var(--faint)" }}>
                 <Ico size={14}><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></Ico>
                 Monthly subscription · Renews every month
@@ -202,7 +229,7 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
         {/* Hero */}
         <div style={{ padding:"32px 24px 28px", textAlign:"center", borderBottom:`1px solid ${goldBdr}` }}>
           <div style={{ fontFamily:"var(--font-head)", fontSize:`${52*textSize}px`, color:gold, fontWeight:700, letterSpacing:"8px", paddingLeft:"8px", lineHeight:1.05, marginBottom:"6px" }}>NŪR</div>
-          <div style={{ color:goldDim, fontSize:`${11*textSize}px`, letterSpacing:"3px", textTransform:"uppercase", marginBottom:"20px" }}>Ad‑Free · Unlimited</div>
+          <div style={{ color:goldDim, fontSize:`${11*textSize}px`, letterSpacing:"3px", textTransform:"uppercase", marginBottom:"20px" }}>Unlimited Reflections</div>
 
           <div style={{ fontSize:`${18*textSize}px`, color:gold, fontFamily:"var(--font-ar)", marginBottom:"6px" }}>
             طَلَبُ الْعِلْمِ فَرِيضَةٌ
@@ -211,14 +238,15 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
             "Seeking knowledge is an obligation" — Ibn Mājah
           </div>
           <div style={{ color:textDim, fontSize:`${12*textSize}px`, lineHeight:1.7, marginBottom:"28px", maxWidth:"280px", margin:"0 auto 28px" }}>
-            All features are free. Pro removes ads and lifts the daily chat limit — a monthly subscription that supports NŪR's ongoing development.
+            All core features are free. Pro lifts the daily chat limit for unlimited reflections — a monthly subscription that supports NŪR's ongoing development.
           </div>
 
-          <a {...ctaProps}
-            style={{ display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"6px", width:"100%", maxWidth:"300px", background:"var(--goldFill)", borderRadius:"18px", color:"var(--onGold)", padding:"18px 24px", fontSize:`${18*textSize}px`, fontWeight:800, textDecoration:"none", margin:"0 auto", boxShadow:`0 6px 28px ${"var(--line)"}`, fontFamily:"inherit", opacity:payReady?1:0.55, cursor:payReady?"pointer":"not-allowed" }}>
-            <span style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"9px" }}><PIco d={MOON} size={19}/>Go Ad‑Free — {price}/month</span>
+          <button type="button" onClick={startCheckout} disabled={busyCheckout}
+            style={{ display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"6px", width:"100%", maxWidth:"300px", background:"var(--goldFill)", border:"none", borderRadius:"18px", color:"var(--onGold)", padding:"18px 24px", fontSize:`${18*textSize}px`, fontWeight:800, margin:"0 auto", boxShadow:`0 6px 28px ${"var(--line)"}`, fontFamily:"inherit", opacity:busyCheckout?0.7:1, cursor:busyCheckout?"wait":"pointer" }}>
+            <span style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"9px" }}><PIco d={MOON} size={19}/>Upgrade to Pro — {price}/month</span>
             <span style={{ fontSize:`${11*textSize}px`, fontWeight:400, opacity:0.8 }}>{ctaNote}</span>
-          </a>
+          </button>
+          {checkoutError && <div style={{ color:"var(--warn)", fontSize:`${12*textSize}px`, marginTop:"10px" }}>{checkoutError}</div>}
           <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginTop:"10px" }}>Monthly subscription · Renews every month</div>
         </div>
 

@@ -524,19 +524,41 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
       });
       const data = await res.json();
 
-      if (res.status === 429) { setRemaining(0); setCachedRemaining(0); return; }
+      if (res.status === 429) {
+        if (data.rate_limited) {
+          throw new Error(data.error || "Please wait a moment and try again.");
+        }
+        if (data.unlocked === false) {
+          setUnlocked(false);
+          localStorage.removeItem(KEYS.UNLOCKED);
+        }
+        if (data.unlocked === true) {
+          setError(data.error || "Daily fair-use limit reached for today. Please try again tomorrow.");
+          setRemaining(remaining);
+          setCachedRemaining(remaining);
+          return;
+        }
+        setRemaining(0); setCachedRemaining(0); return;
+      }
 
       // Throw error to trigger the catch block and rollback local limit
       if (!res.ok) { throw new Error(data.error || res.status); }
 
-      if (data.unlocked) { setUnlocked(true); localStorage.setItem(KEYS.UNLOCKED,"true"); }
+      const wasUnlocked = unlocked;
+      if (data.unlocked === true) {
+        setUnlocked(true);
+        localStorage.setItem(KEYS.UNLOCKED, "true");
+      } else if (data.unlocked === false) {
+        setUnlocked(false);
+        localStorage.removeItem(KEYS.UNLOCKED);
+      }
 
       // 2. Safe Backend Sync: Guard against stale proxy responses
       if (data.remaining !== undefined) {
         const nr = data.remaining === 999 ? 999 : Number(data.remaining);
 
-        // Only accept the backend limit if it unlocks Pro (999) or is stricter than our local count
-        if (nr === 999 || nr < localRemaining) {
+        // Accept if unlocking Pro (999), downgrading from Pro, or stricter than our local count
+        if (nr === 999 || (wasUnlocked && data.unlocked === false) || nr < localRemaining) {
           setRemaining(nr);
           if (nr !== 999) setCachedRemaining(nr);
         }

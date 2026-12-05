@@ -23,7 +23,6 @@ const PrayerTimesPage = lazy(() => import("./PrayerTimesPage.jsx"));
 const FeedbackPage = lazy(() => import("./FeedbackPage.jsx"));
 const PrivacyPage = lazy(() => import("./PrivacyPage.jsx"));
 const TermsPage = lazy(() => import("./TermsPage.jsx"));
-import AdBanner           from "./AdBanner.jsx";
 import NotificationPrompt from "./NotificationPrompt.jsx";
 
 // ─── Background geometric pattern (khatam) ───────────────────────────────────
@@ -390,9 +389,8 @@ export default function NurApp() {
             <div style={{ textAlign:"center" }}>
               <div style={{ display:"flex", alignItems:"center", gap:"7px", justifyContent:"center" }}>
                 <div style={{ fontFamily:"var(--font-head)", color:"var(--gold)", fontSize:`${26*textSize}px`, letterSpacing:"4px", fontWeight:700, lineHeight:1 }}>NŪR</div>
-                <span style={{ background:"var(--chip)", border:"1px solid var(--line)", borderRadius:"6px", color:"var(--gold)", fontSize:`${9*textSize}px`, fontWeight:700, letterSpacing:"1.5px", padding:"2px 6px", lineHeight:1.4 }}>BETA</span>
               </div>
-              <div style={{ color:"var(--faint)", fontSize:`${9*textSize}px`, fontWeight:600, letterSpacing:"2.2px", textTransform:"uppercase", marginTop:"3px" }}>Free while we grow</div>
+              <div style={{ color:"var(--faint)", fontSize:`${9*textSize}px`, fontWeight:600, letterSpacing:"2.2px", textTransform:"uppercase", marginTop:"3px" }}>Islamic Knowledge</div>
             </div>
             {rightSlot}
           </header>
@@ -400,9 +398,6 @@ export default function NurApp() {
 
         {/* ── TAB STRIP ── */}
         {tabStrip}
-
-        {/* ── AD BANNER (phone strip; on the website the ad lives in the sidebar) ── */}
-        {!docked && <AdBanner unlocked={unlocked} lightMode={lightMode}/>}
 
         {/* ── NOTIFICATION PROMPT ── */}
         {consented && <NotificationPrompt hasEngaged={activeSession.messages.length > 0} lightMode={lightMode} textSize={textSize}/>}

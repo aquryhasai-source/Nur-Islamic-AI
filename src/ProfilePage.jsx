@@ -50,9 +50,9 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
     setProfile(p);
   };
 
-  const usedToday = unlocked ? 0 : DAILY_LIMIT - remaining;
+  const usedToday = unlocked ? 0 : Math.max(0, DAILY_LIMIT - remaining);
   const pct       = Math.min((usedToday / DAILY_LIMIT) * 100, 100);
-  const barColor  = remaining <= 3 ? "var(--warn)" : remaining <= 7 ? "var(--gold)" : "var(--green)";
+  const barColor  = remaining <= 2 ? "var(--warn)" : remaining <= 5 ? "var(--gold)" : "var(--green)";
 
   const age = yearOfBirth ? new Date().getFullYear() - parseInt(yearOfBirth, 10) : null;
   const ageLabel = age && age > 0 && age < 120

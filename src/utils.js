@@ -1,5 +1,6 @@
-export const PROXY_URL   = "https://dvcuisgpptxhjgiasqlp.supabase.co/functions/v1/nur-proxy";
-export const DAILY_LIMIT = 15;
+export const PROXY_URL        = "https://dvcuisgpptxhjgiasqlp.supabase.co/functions/v1/nur-proxy";
+export const SUBSCRIPTION_URL = "https://dvcuisgpptxhjgiasqlp.supabase.co/functions/v1/create-subscription";
+export const DAILY_LIMIT      = 10;
 
 export const KEYS = {
   ID:             "nur_device_id",
@@ -58,7 +59,9 @@ export function getCachedRemaining() {
     localStorage.setItem(KEYS.REMAINING, String(DAILY_LIMIT));
     return DAILY_LIMIT;
   }
-  return parseInt(localStorage.getItem(KEYS.REMAINING) ?? String(DAILY_LIMIT), 10);
+  const parsed = parseInt(localStorage.getItem(KEYS.REMAINING) ?? String(DAILY_LIMIT), 10);
+  if (!Number.isFinite(parsed)) return DAILY_LIMIT;
+  return Math.min(DAILY_LIMIT, Math.max(0, parsed));
 }
 
 export function setCachedRemaining(val) {

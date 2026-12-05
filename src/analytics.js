@@ -1,5 +1,5 @@
 // analytics.js
-// Lightweight anonymous event tracking for NŪR — Beta
+// Lightweight anonymous event tracking for NŪR
 // All data is anonymous. Device ID only. No personal information ever stored.
 
 const SUPABASE_URL  = "https://dvcuisgpptxhjgiasqlp.supabase.co";

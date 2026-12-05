@@ -59,7 +59,7 @@ export default function TermsPage({ onBack, onOpenSidebar, lightMode, textSize =
     <>
         <Section title="Acceptance of Terms">
           <P>By using NŪR, you agree to these Terms of Use and to our Privacy Policy, which explains what data we handle. If you do not agree, please discontinue use of the app.</P>
-          <P last>NŪR is currently in <Bold>Beta</Bold>. Features may change, be removed, or experience downtime as we improve the product. We may also change usage limits, AI providers or security measures at any time.</P>
+          <P last>We continuously improve NŪR. Features may change, be updated, or experience occasional downtime, and we may change usage limits, AI providers or security measures at any time.</P>
         </Section>
 
         <Section title="Educational Purpose Only">
@@ -89,14 +89,14 @@ export default function TermsPage({ onBack, onOpenSidebar, lightMode, textSize =
 
         <Section title="Usage Limits & Fair Use">
           <P>To keep NŪR available for everyone, we apply limits:</P>
-          <P>· Free: 15 AI messages per day, resetting at your local midnight. Pro: unlimited for normal personal use, subject to a generous daily fair-use ceiling.</P>
+          <P>· Free: 10 AI messages per day, resetting at your local midnight. Pro: unlimited for normal personal use, subject to a generous daily fair-use ceiling.</P>
           <P>· Short-term rate limits apply to everyone, so if you send messages very quickly you may be asked to wait a moment.</P>
           <P>· The service has an overall daily capacity. When it is reached, or when our AI provider is busy, AI answers may be temporarily unavailable. A message that does not produce an answer is not counted against your daily limit.</P>
           <P last>We may change these limits as NŪR grows.</P>
         </Section>
 
         <Section title="Pro Subscription">
-          <P>Pro is a <Bold>monthly subscription</Bold> that removes ads and unlocks unlimited daily AI messages for normal personal use. It renews automatically every month until you cancel.</P>
+          <P>Pro is a <Bold>monthly subscription</Bold> that unlocks unlimited daily AI messages for normal personal use. It renews automatically every month until you cancel.</P>
           <P>· Pro pricing: ₹99 per month (India) or $2.99 per month (international)</P>
           <P>· Payments are processed by Razorpay</P>
           <P>· Your unlock code is emailed to the address used at checkout. It is personal, may not be shared or resold, and can be active on up to 3 devices at once</P>
@@ -131,7 +131,7 @@ export default function TermsPage({ onBack, onOpenSidebar, lightMode, textSize =
   if (docked) {
     const ts = textSize || 1;
     return (
-      <LegalLayout title="Terms of Use" updated="Last updated: 9 November 2026 · Beta Release" toc={TOC} textSize={textSize}>
+      <LegalLayout title="Terms of Use" updated="Last updated: 6 December 2026" toc={TOC} textSize={textSize}>
         <div className="card" style={{ padding:"24px 28px", marginBottom:"20px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", color:"var(--warn)" }}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4 3.5 19h17L12 4Z"/><path d="M12 10v4M12 16.6v.1"/></svg>
@@ -167,7 +167,7 @@ export default function TermsPage({ onBack, onOpenSidebar, lightMode, textSize =
 
       <div style={{ flex:1, overflowY:"auto", padding:"24px 20px 52px" }}>
 
-        <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginBottom:"20px" }}>Last updated: 9 November 2026 · Beta Release</div>
+        <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginBottom:"20px" }}>Last updated: 6 December 2026</div>
 
         <div style={{ background:goldFaint, border:`1px solid ${goldBdr}`, borderRadius:"14px", padding:"16px 18px", marginBottom:"24px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"8px", color:gold, fontFamily:"var(--font-head)", fontSize:`${15 * textSize}px`, fontWeight:700, marginBottom:"8px" }}>

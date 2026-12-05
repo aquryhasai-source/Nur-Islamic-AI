@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { SADAQAH_ENABLED } from "./sadaqah.js";
-import AdBanner from "./AdBanner.jsx";
 import { Icon } from "./Icons.jsx";
 
 // ─── Icons (stroke style, inherit colour) ────────────────────────────────────
@@ -77,9 +76,8 @@ export default function Sidebar({ isOpen, onClose, unlocked, lightMode, setLight
       <div>
         <div style={{ display:"flex", alignItems:"center", gap:"9px" }}>
           <span style={{ fontFamily:"var(--font-head)", fontSize:fs(30), fontWeight:700, letterSpacing:"5px", color:"var(--gold)", lineHeight:1.1 }}>NŪR</span>
-          <span style={{ fontSize:fs(10), fontWeight:700, letterSpacing:"1.5px", color:"var(--gold)", border:"1px solid var(--line)", borderRadius:"6px", padding:"2px 7px", background:"var(--chip)" }}>BETA</span>
         </div>
-        <div style={{ fontSize:fs(10), fontWeight:600, letterSpacing:"2.4px", color:"var(--faint)", marginTop:"4px" }}>FREE WHILE WE GROW</div>
+        <div style={{ fontSize:fs(10), fontWeight:600, letterSpacing:"2.2px", color:"var(--faint)", marginTop:"4px" }}>ISLAMIC KNOWLEDGE</div>
       </div>
       <div style={{ display:"flex", alignItems:"center", gap:"8px" }}>
         <button className="cb" onClick={() => setLightMode(m => !m)} aria-label="Switch colour theme"
@@ -103,7 +101,7 @@ export default function Sidebar({ isOpen, onClose, unlocked, lightMode, setLight
       <button className="nb" aria-current={activePage === "getpro" ? "page" : undefined} onClick={() => go("getpro")} style={{ height:"40px", marginBottom:"3px" }}>
         <IconBox>{I.pro}</IconBox><span style={{ flex:1 }}>Get Pro</span>
         {!unlocked
-          ? <span style={{ background:"var(--goldFill)", color:"var(--onGold)", fontSize:fs(9.5), fontWeight:700, letterSpacing:"1px", padding:"3px 8px", borderRadius:"10px" }}>AD‑FREE</span>
+          ? <span style={{ background:"var(--goldFill)", color:"var(--onGold)", fontSize:fs(9.5), fontWeight:700, letterSpacing:"1px", padding:"3px 8px", borderRadius:"10px" }}>PRO</span>
           : <span style={{ color:"var(--green)", display:"inline-flex" }}><Icon n="spark" size={12}/></span>}
       </button>
 
@@ -126,7 +124,6 @@ export default function Sidebar({ isOpen, onClose, unlocked, lightMode, setLight
       <aside className="nur-side-dock" aria-label="Sidebar">
         {header}{nav}
         <TextSizeSlider textSize={textSize} setTextSize={setTextSize}/>
-        <AdBanner unlocked={unlocked} lightMode={lightMode} variant="slot"/>
         {footer}
       </aside>
     );

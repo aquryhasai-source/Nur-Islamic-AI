@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 // First-visit notice shown when someone arrives at /app. Accepting is remembered on this device
 // (CONSENT_VERSION lets us ask again if the notice or the legal pages change materially).
 export const CONSENT_KEY = "nur_consent";
-export const CONSENT_VERSION = "2026-11";
+export const CONSENT_VERSION = "2026-12";
 
 export function hasConsented() {
   try {

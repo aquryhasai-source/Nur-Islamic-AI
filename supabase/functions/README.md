@@ -3,6 +3,7 @@
 | Folder | Deployed slug | verify_jwt | Who calls it |
 |---|---|---|---|
 | nur-proxy | nur-proxy | false | the app (checks Origin, device key, rate limits itself) |
+| create-subscription | create-subscription | false | the app (Origin allowlist, device key, rate limits; mints per-customer Razorpay subscription URL) |
 | push-subscribe | push-subscribe | false | the app (device key + endpoint allowlist) |
 | send-feedback | send-feedback | false | the app (Origin allowlist + rate limit) |
 | nur-rp-webhook | nur-rp-webhook | false | Razorpay (HMAC signature) |
