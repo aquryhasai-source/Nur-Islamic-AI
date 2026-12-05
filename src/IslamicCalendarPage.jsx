@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { HIJRI_MONTHS, getHijriToday } from "./utils.js";
 import { Icon, MoonPhase } from "./Icons.jsx";
@@ -97,6 +97,10 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
   const [sheet,      setSheet]      = useState(null);
   const [showAll,    setShowAll]    = useState(false);
   const [moon]                      = useState(getMoonPhase);
+  const [swipeX,     setSwipeX]     = useState(0);
+  const [swipeAnim,  setSwipeAnim]  = useState(null); // "left" | "right" | null
+  const swipeRef                    = useRef(null);
+  const swipeTimerRef               = useRef(null);
   const docked                      = useMedia(DOCK_QUERY);
   const ts = textSize;
   const lm = lightMode;
@@ -207,6 +211,50 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
     let m=viewMonth.month+dir,y=viewMonth.year;
     if(m<1){m=12;y--;}else if(m>12){m=1;y++;}
     setViewMonth({month:m,year:y,monthEn:HIJRI_MONTHS[m-1]});
+  };
+  const triggerMonthSlide = (dir)=>{
+    navMonth(dir);
+    setSwipeAnim(dir > 0 ? "left" : "right");
+    if(swipeTimerRef.current) clearTimeout(swipeTimerRef.current);
+    swipeTimerRef.current = setTimeout(()=>setSwipeAnim(null), 240);
+  };
+  useEffect(()=>()=>{ if(swipeTimerRef.current) clearTimeout(swipeTimerRef.current); },[]);
+
+  const onCalTouchStart = (e)=>{
+    if(docked || !viewMonth || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    // Preserve NurApp's left-edge swipe (<44px) for opening the navigation drawer.
+    if(t.clientX < 44) return;
+    swipeRef.current = { x: t.clientX, y: t.clientY, axis: null, dx: 0 };
+  };
+  const onCalTouchMove = (e)=>{
+    const s = swipeRef.current;
+    if(!s || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - s.x;
+    const dy = e.touches[0].clientY - s.y;
+    if(!s.axis){
+      if(Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      s.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "x" : "y";
+    }
+    if(s.axis === "x"){
+      s.dx = dx;
+      const clamped = Math.max(-90, Math.min(90, dx * 0.55));
+      setSwipeX(clamped);
+    }
+  };
+  const onCalTouchEnd = ()=>{
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    if(!s) return;
+    const dx = s.dx;
+    setSwipeX(0);
+    if(s.axis === "x" && Math.abs(dx) >= 48){
+      triggerMonthSlide(dx < 0 ? 1 : -1);
+    }
+  };
+  const onCalTouchCancel = ()=>{
+    swipeRef.current = null;
+    setSwipeX(0);
   };
   const goToToday = ()=>{
     if(hijriToday)setViewMonth({month:hijriToday.month,year:hijriToday.year,monthEn:hijriToday.monthEn});
@@ -357,7 +405,7 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <div style={{display:"flex",flexDirection:"column",height:"100%",overflow:"hidden",background:bg,fontFamily:"inherit",position:"relative"}}>
-      <style>{`@keyframes cardShine{0%{left:-100%}60%,100%{left:200%}}`}</style>
+      <style>{`@keyframes cardShine{0%{left:-100%}60%,100%{left:200%}}@keyframes calSlideLeft{from{opacity:.45;transform:translateX(26px)}to{opacity:1;transform:translateX(0)}}@keyframes calSlideRight{from{opacity:.45;transform:translateX(-26px)}to{opacity:1;transform:translateX(0)}}`}</style>
 
       {/* HEADER */}
       <div className="nur-ph" style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"11px 15px",borderBottom:`1px solid ${goldBdr}`,background:headerBg,backdropFilter:"blur(16px)",flexShrink:0,zIndex:20,position:"relative"}}>
@@ -418,9 +466,9 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
           <div style={card()}>
             <ShineLayer delay="2s"/>
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:"12px",position:"relative",zIndex:2}}>
-              <button style={navBtn} onClick={()=>navMonth(-1)} aria-label="Previous month"><DkIco d={DK_PREV} size={18} sw={2}/></button>
+              <button style={navBtn} onClick={()=>triggerMonthSlide(-1)} aria-label="Previous month"><DkIco d={DK_PREV} size={18} sw={2}/></button>
               <span style={{color:text,fontFamily:"var(--font-head)",fontSize:`${17*ts}px`,fontWeight:700}}>{viewMonth.monthEn} {viewMonth.year} AH</span>
-              <button style={navBtn} onClick={()=>navMonth(+1)} aria-label="Next month"><DkIco d={DK_NEXT} size={18} sw={2}/></button>
+              <button style={navBtn} onClick={()=>triggerMonthSlide(+1)} aria-label="Next month"><DkIco d={DK_NEXT} size={18} sw={2}/></button>
             </div>
             <div style={{height:"5px",borderRadius:"3px",background:progBg,overflow:"hidden",marginBottom:"8px",position:"relative",zIndex:2}}>
               <div style={{width:`${progress}%`,height:"100%",borderRadius:"3px",background:`linear-gradient(90deg,${gold},rgba(201,168,76,0.45))`,transition:"width 0.5s ease"}}/>
@@ -433,11 +481,24 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
         )}
 
         {/* ═══ CALENDAR GRID ═══ */}
-        <div style={{...card(),padding:"14px"}}>
+        <div
+          onTouchStart={onCalTouchStart}
+          onTouchMove={onCalTouchMove}
+          onTouchEnd={onCalTouchEnd}
+          onTouchCancel={onCalTouchCancel}
+          style={{...card(),padding:"14px",touchAction:"pan-y"}}
+        >
           <ShineLayer delay="4s"/>
+          <div style={{
+            position:"relative",zIndex:2,
+            transform:swipeX ? `translateX(${swipeX}px)` : undefined,
+            opacity:swipeX ? Math.max(0.55, 1 - Math.abs(swipeX)/220) : 1,
+            transition:swipeX ? "none" : "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease",
+            animation:swipeAnim === "left" ? "calSlideLeft 0.22s ease-out" : swipeAnim === "right" ? "calSlideRight 0.22s ease-out" : undefined,
+          }}>
           {/* Month name bar inside calendar */}
           {viewMonth&&(
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px",paddingBottom:"10px",borderBottom:`1px solid ${divider}`,position:"relative",zIndex:2}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px",paddingBottom:"10px",borderBottom:`1px solid ${divider}`}}>
               <span style={{color:gold,fontFamily:"var(--font-head)",fontSize:`${14*ts}px`,fontWeight:700}}>{viewMonth.monthEn} {viewMonth.year} AH</span>
               {gregLabel&&<span style={{color:textDim,fontSize:`${10*ts}px`}}>{gregLabel}</span>}
             </div>
@@ -445,7 +506,7 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
           {calLoading?(
             <div style={{textAlign:"center",color:goldDim,padding:"28px 0",fontSize:`${12*ts}px`}}>Loading calendar…</div>
           ):viewCal?(
-            <div style={{position:"relative",zIndex:2}}>
+            <div>
               {/* Day headers */}
               <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",marginBottom:"6px"}}>
                 {WDAY_S.map((d,i)=>(
@@ -489,9 +550,11 @@ export default function IslamicCalendarPage({ onBack = ()=>{}, onOpenSidebar = (
                   cursor:!isCurrMonth?"pointer":"default",letterSpacing:"0.5px",outline:"none",display:"inline-flex",alignItems:"center",gap:"7px",
                   opacity:isCurrMonth?0.45:1,transition:"all 0.2s",
                 }}><span style={{display:"inline-block",width:"8px",height:"8px",borderRadius:"50%",background:"currentColor",flexShrink:0}}/>Go to Today</button>
+                <div style={{color:textDim,fontSize:`${9.5*ts}px`,marginTop:"8px",opacity:0.75}}>Swipe left or right to switch months</div>
               </div>
             </div>
           ):null}
+          </div>
         </div>
 
         {/* ═══ NEXT IMPORTANT DATE ═══ */}
