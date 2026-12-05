@@ -83,7 +83,15 @@ export default function NurApp() {
   const deviceId = useRef(getAnonymousId());
   useEffect(() => { prefetchPages(); }, []);
 
-  const [tab,          setTab]          = useState("chat");
+  const [tab,          setTab]          = useState(() => {
+    try {
+      const h = window.location.hash.replace("#", "");
+      if (TABS.includes(h)) return h;
+      const t = new URLSearchParams(window.location.search).get("tab");
+      if (TABS.includes(t)) return t;
+    } catch {}
+    return "chat";
+  });
   const [activePage,   setActivePage]   = useState(() => {
     const hash = window.location.hash.replace("#", "");
     const validPages = ["profile","bookmarks","qibla","calendar","recent","getpro","support","about","prayers","feedback","privacy","terms"];
@@ -279,14 +287,16 @@ export default function NurApp() {
     return () => window.removeEventListener("popstate", handler);
   }, [activePage, sidebarOpen]);
 
-  // ── Keep URL hash in sync with activePage (so links like /#privacy work) ──
+  // ── Keep URL hash in sync with activePage & tab (so /app#quran, /app#hadith, /#privacy work) ──
   useEffect(() => {
     if (activePage) {
       window.history.replaceState(null, "", `#${activePage}`);
+    } else if (tab === "quran" || tab === "hadith") {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#${tab}`);
     } else {
-      window.history.replaceState(null, "", window.location.pathname);
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
-  }, [activePage]);
+  }, [activePage, tab]);
 
   const docked = useMedia(DOCK_QUERY);   // website view: sidebar stays on screen
 
