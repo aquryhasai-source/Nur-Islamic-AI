@@ -137,10 +137,10 @@ function HadithTabBody({ initialTopic, initialNav, bookmarks = [], onToggleBookm
   }, [initialNav]);
 
   useEffect(() => {
-    if (targetRef.current) {
-      setTimeout(() => targetRef.current?.scrollIntoView({ behavior:"smooth", block:"center" }), 150);
-    }
-  }, [bookHadiths, targetHadith]);
+    if (loadingBook || view !== "reader" || !targetHadith || !targetRef.current) return;
+    const t = setTimeout(() => targetRef.current?.scrollIntoView({ behavior:"smooth", block:"center" }), 180);
+    return () => clearTimeout(t);
+  }, [bookHadiths, targetHadith, loadingBook, page, view]);
 
   const gold = "var(--gold)";
   const goldDim = "var(--goldDim)";
@@ -155,17 +155,19 @@ function HadithTabBody({ initialTopic, initialNav, bookmarks = [], onToggleBookm
   const inputBg = "var(--panel2)";
 
   const openBook = async (coll, targetNumber = null) => {
+    const numTarget = targetNumber != null ? Number(targetNumber) : null;
+    const validTarget = Number.isFinite(numTarget) && numTarget > 0 ? numTarget : null;
     setActiveBook(coll);
     setView("reader");
     setLoadingBook(true);
     setExpanded(null);
-    setTargetHadith(targetNumber);
+    setTargetHadith(validTarget);
     try {
       const hadiths = await fetchCollection(coll.id);
       const withMeta = hadiths.map(h => ({ ...h, collectionId: coll.id, collectionLabel: coll.label }));
       setBookHadiths(withMeta);
-      if (targetNumber) {
-        const idx = withMeta.findIndex(h => h.hadithnumber === targetNumber);
+      if (validTarget) {
+        const idx = withMeta.findIndex(h => Number(h.hadithnumber) === validTarget);
         if (idx >= 0) setPage(Math.ceil((idx + 1) / PER_PAGE));
         else setPage(1);
       } else {
@@ -251,7 +253,7 @@ function HadithTabBody({ initialTopic, initialNav, bookmarks = [], onToggleBookm
         <div style={{ flex:1, overflowY:"auto", padding:"12px 16px 20px" }}>
           {loadingBook ? <Loader label={`Loading ${activeBook?.label}…`}/> : (
             <>
-              {paged.map((h, i) => <HadithCard key={i} h={h} i={i} expanded={expanded} setExpanded={setExpanded} isTarget={targetHadith && h.hadithnumber === targetHadith} {...cardProps}/>)}
+              {paged.map((h, i) => <HadithCard key={i} h={h} i={i} expanded={expanded} setExpanded={setExpanded} isTarget={Boolean(targetHadith && Number(h.hadithnumber) === targetHadith)} {...cardProps}/>)}
               {hasMore && (
                 <button onClick={() => setPage(p => p + 1)}
                   style={{ width:"100%", padding:"12px", borderRadius:"10px", background:"var(--chip)", border:`1px solid ${goldBdr}`, color:goldDim, fontSize:`${13 * textSize}px`, cursor:"pointer", fontFamily:"inherit", marginTop:"6px" }}>

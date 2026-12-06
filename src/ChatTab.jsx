@@ -214,15 +214,16 @@ function collectCitations(messages, citationsArray = null) {
             citationNum: c.citationNum,
           });
         } else if (c.sourceType === "hadith") {
+          const parts = k.split(":");
           const coll = resolveCollectionFromId(k);
-          const num = parseInt(k.split(":")[3]);
+          const num = parseInt(parts[2], 10);
           out.push({
             key: k,
             type: "hadith",
             raw: c.label,
             sourceId: k,
             collection: coll,
-            number: num,
+            number: Number.isFinite(num) ? num : null,
             school: c.school,
             textSnippet: c.textSnippet,
             citationNum: c.citationNum,
@@ -592,13 +593,30 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
   const handleKeyDown = e => { if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } };
 
   const handleInlineCitation = (match, msgCitations) => {
+    const structured = match.type === "quran"
+      ? msgCitations?.find(c => c.sourceType === "quran" && c.sourceId === `quran:${match.surah}:${match.ayah}`)
+      : msgCitations?.find(c => c.sourceType === "hadith" && c.sourceId === `hadith:${match.collection}:${match.number}`);
     const citeObj = match.type === "quran"
-      ? (msgCitations?.find(c => c.type === "quran" && c.surah === match.surah && c.ayah === match.ayah) || {
-          key: `q${match.surah}:${match.ayah}`, type:"quran", raw:match.raw.replace(/[\[\]]/g,""), surah:match.surah, ayah:match.ayah,
-        })
-      : (msgCitations?.find(c => c.type === "hadith" && c.collection === match.collection && c.number === match.number) || {
-          key: `h${match.collection}:${match.number}`, type:"hadith", raw:match.raw.replace(/[\[\]]/g,""), collection:match.collection, number:match.number,
-        });
+      ? {
+          key: structured?.sourceId || `q${match.surah}:${match.ayah}`,
+          type: "quran",
+          raw: structured?.label || match.raw.replace(/[\[\]]/g, ""),
+          surah: match.surah,
+          ayah: match.ayah,
+          school: structured?.school,
+          textSnippet: structured?.textSnippet,
+          citationNum: structured?.citationNum,
+        }
+      : {
+          key: structured?.sourceId || `h${match.collection}:${match.number}`,
+          type: "hadith",
+          raw: structured?.label || match.raw.replace(/[\[\]]/g, ""),
+          collection: match.collection,
+          number: match.number,
+          school: structured?.school,
+          textSnippet: structured?.textSnippet,
+          citationNum: structured?.citationNum,
+        };
     if (!docked) {
       setSheet({ title: "Source", items: [citeObj] });
       return;
