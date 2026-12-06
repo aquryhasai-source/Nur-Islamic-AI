@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   extractJson, sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex, convertNumericCitations,
-  removeSentences, splitSentences,
+  removeSentences, splitSentences, extractFollowUps,
   stripUnsupportedSchoolClaims, SCHOOL_NOTE, prettifyTopic,
 } from "../rag_core.ts";
 
@@ -349,4 +349,47 @@ test("finalizeAnswer normalizes non-breaking typography and Latin diacritics whi
   const r = finalizeAnswer({ raw, evidence: dogEv, claims: extractClaimsCore(raw, idx), verdicts: null });
   assert.ok(!/[\u00A0\u2007\u2009\u200A\u202F\u2011]/.test(r.text), r.text);
   assert.match(r.text, /Dogs for hunting and khunj-e-Khair ahkam السلام علیکم ﷺ are exempt/);
+});
+
+test("extractFollowUps strips trailing FOLLOW_UPS block and parses up to 3 clean questions", () => {
+  const raw = [
+    "Assalamu Alaikum. Wazu requires washing the face and arms [1].",
+    "",
+    "Allahu A'lam.",
+    "",
+    "FOLLOW_UPS:",
+    "- What breaks wazu?",
+    "- How is tayammum performed when there is no water?",
+    "- Can we wipe over socks?",
+    "- Extra fourth question",
+  ].join("\n");
+  const res = extractFollowUps(raw);
+  assert.equal(res.reply, "Assalamu Alaikum. Wazu requires washing the face and arms [1].\n\nAllahu A'lam.");
+  assert.deepEqual(res.followUps, [
+    "What breaks wazu?",
+    "How is tayammum performed when there is no water?",
+    "Can we wipe over socks?",
+  ]);
+});
+
+test("extractFollowUps handles markdown headings, numbered lists, diacritics, and missing header", () => {
+  const plain = "Just a normal answer.\n\nAllahu A'lam.";
+  assert.deepEqual(extractFollowUps(plain), { reply: plain, followUps: [] });
+
+  const styled = [
+    "Wazu\u00A0mukammal jawab.\n\nAllahu A'lam.",
+    "",
+    "### **FOLLOW-UPS:**",
+    "1. **Wazu\u202Fkin cheezon\u00A0se toot jata hai? [1]**",
+    "2. Tayammum ka tar\u012Bqa kya hai?",
+    "3. وضو کے فرائض کتنے ہیں؟",
+    "Allahu A'lam.",
+  ].join("\n");
+  const out = extractFollowUps(styled);
+  assert.equal(out.reply, "Wazu\u00A0mukammal jawab.\n\nAllahu A'lam.");
+  assert.deepEqual(out.followUps, [
+    "Wazu kin cheezon se toot jata hai?",
+    "Tayammum ka tariqa kya hai?",
+    "وضو کے فرائض کتنے ہیں؟",
+  ]);
 });

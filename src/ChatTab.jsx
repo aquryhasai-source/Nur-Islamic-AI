@@ -567,7 +567,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
       const reply = data.reply;
 
-      // v3: Handle structured response with citations and school attribution
+      // v3: Handle structured response with citations, school attribution, and contextual follow-ups
       const updatedMessages = [...newMessages, {
         role:"assistant",
         content: reply,
@@ -576,6 +576,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
         hasUnsupportedClaims: data.hasUnsupportedClaims || false,
         abstained: data.abstained || false,
         abstentionReason: data.abstentionReason || null,
+        followUps: Array.isArray(data.followUps) && data.followUps.length > 0 ? data.followUps : null,
       }];
       setMessages(updatedMessages);
       onSessionUpdate(updatedMessages);
@@ -887,9 +888,9 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
                         </div>
                         {isLastReply && !loading && !isLocked && !error && !msg.abstained && (
                           <div style={{ display:"flex", flexWrap:"wrap", gap:"8px", marginTop:"14px" }}>
-                            {FOLLOW_UPS.map((q, fi) => (
+                            {(msg.followUps?.length ? msg.followUps : FOLLOW_UPS).map((q, fi) => (
                               <button key={fi} className="cb" onClick={() => sendMessage(q)}
-                                style={{ background:"var(--panel)", border:"1px solid var(--lineSoft)", borderRadius:"18px", color:"var(--dim)", padding:"6px 13px", fontSize:`${12.5 * textSize}px`, fontWeight:600, cursor:"pointer" }}>
+                                style={{ background:"var(--panel)", border:"1px solid var(--lineSoft)", borderRadius:"18px", color:"var(--dim)", padding:"6px 13px", fontSize:`${12.5 * textSize}px`, fontWeight:600, cursor:"pointer", textAlign:"left", maxWidth:"100%", lineHeight:1.35 }}>
                                 {q}
                               </button>
                             ))}

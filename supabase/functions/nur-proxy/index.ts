@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex,
-  extractClaimsCore, finalizeAnswer, extractJson, normalizeTypography,
+  extractClaimsCore, finalizeAnswer, extractJson, normalizeTypography, extractFollowUps,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
 import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
@@ -1049,7 +1049,8 @@ RESPONSE STYLE:
   - Always verify every number, repetition count, and body part directly against the retrieved English sources before translating (for instance, do not change "three times" to "do" or "chaar", and do not mistranslate "ankles" or "elbows").
 - 2-4 focused paragraphs.
 - SECTION LABELS: if the answer has three or more paragraphs, put a short label on its own line above each main part, written as "## Label" (2 to 5 words, in the user's language, no citations, no ending punctuation), with a blank line before and after it. Good labels name what the part covers, for example "## What the Qur'an says", "## What the Hadith says", "## Where scholars differ", "## In practice". Do not label the opening sentence or the closing line, use at most 4 labels, and never put a school's name in a label unless that school's ruling is listed above. Short answers of one or two paragraphs get no labels.
-- Close with one short, warm sentence inviting them to ask more, then end with: Allahu A'lam. (If the person expressed hopelessness or thoughts of self-harm, end with a caring line instead of "Allahu A'lam".)`;
+- Close with one short, warm sentence inviting them to ask more, then end with: Allahu A'lam. (If the person expressed hopelessness or thoughts of self-harm, end with a caring line instead of "Allahu A'lam".)
+- FOLLOW-UP QUESTIONS: At the very end of your response (on a new line after "Allahu A'lam."), append a block starting with the exact header "FOLLOW_UPS:" followed by 3 short, relevant follow-up questions the user would naturally ask next on this topic (one per line starting with "- "). Keep each question concise (5 to 12 words), strictly in the user's exact language and writing script (plain ASCII English letters if Roman Urdu), with no citations, numbers, or headings inside the questions. Omit the "FOLLOW_UPS:" block if the person expressed hopelessness or thoughts of self-harm, or if you could not answer the question.`;
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1066,7 +1067,7 @@ async function callGroqOnce(
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${GROQ_API_KEY}` },
     body: JSON.stringify({
-      model, max_tokens: opts.maxTokens ?? 1500, temperature: opts.temperature ?? 0.1,
+      model, max_tokens: opts.maxTokens ?? 1650, temperature: opts.temperature ?? 0.1,
       ...(opts.lowReasoning && model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
       messages: [{ role: "system", content: systemPrompt }, ...messages.map(m => ({ role: m.role, content: m.content }))],
     }),
@@ -1577,8 +1578,9 @@ Deno.serve(async (req: Request) => {
 
     const modelUsed = genResult.modelUsed;
 
-    // Post-processing: Claims extraction and deterministic finalization
-    const cleanReply = normalizeTypography(genResult.reply);
+    // Post-processing: strip trailing FOLLOW_UPS block before claims extraction and finalization
+    const { reply: bodyWithoutFollowUps, followUps: parsedFollowUps } = extractFollowUps(genResult.reply);
+    const cleanReply = normalizeTypography(bodyWithoutFollowUps);
     const index = buildCitationIndex(evidence);
     const claims = extractClaimsCore(cleanReply, index);
     const verdicts = null as Map<number, Verdict> | null; // single-pass: no verifier call
@@ -1656,6 +1658,7 @@ Deno.serve(async (req: Request) => {
       hasUnsupportedClaims,
       abstained: final.abstained,
       abstentionReason,
+      followUps: final.abstained ? [] : parsedFollowUps,
     });
 
   } catch (err: any) {

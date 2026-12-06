@@ -477,6 +477,47 @@ export function normalizeTypography(text: string): string {
     );
 }
 
+const FOLLOW_UPS_HEADER_RE = /(?:^|\r?\n)[ \t]*(?:#{1,3}[ \t]+)?(?:\*\*|__)?FOLLOW[_-]UPS:?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*(?=\r?\n|$)/g;
+
+/**
+ * Splits a trailing `FOLLOW_UPS:` block produced by the model from the main answer body so
+ * claim extraction, citation verification, and finalization run only on the prose answer.
+ */
+export function extractFollowUps(raw: string): { reply: string; followUps: string[] } {
+  FOLLOW_UPS_HEADER_RE.lastIndex = 0;
+  let lastMatch: RegExpExecArray | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = FOLLOW_UPS_HEADER_RE.exec(raw)) !== null) lastMatch = m;
+  if (!lastMatch) return { reply: raw, followUps: [] };
+
+  const reply = raw.slice(0, lastMatch.index).trimEnd();
+  const tail = raw.slice(lastMatch.index + lastMatch[0].length);
+  const seen = new Set<string>();
+  const followUps: string[] = [];
+
+  for (const rawLine of tail.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith("```")) continue;
+    line = line
+      .replace(/^(?:[-*•]+|\d+[.)])\s+/, "")
+      .replace(/^\*{1,2}([^*]+)\*{1,2}$/, "$1")
+      .replace(/^["'“”]+|["'“”]+$/g, "")
+      .replace(/\s*\[[^\]]{1,40}\]/g, "");
+    line = normalizeTypography(line).replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    if (/^(?:Allahu A['’]?lam|اللہ اعلم)[.۔!]?$/i.test(line)) continue;
+    if (line.length < 6 || line.length > 110 || !/\p{L}{2,}/u.test(line)) continue;
+
+    const key = line.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    followUps.push(line);
+    if (followUps.length >= 3) break;
+  }
+
+  return { reply, followUps };
+}
+
 /**
  * Deterministic post-generation pipeline. `evidence` must already be the grader-approved set.
  * Order: drop unsupported sentences → numbers→names → drop invented school labels →
