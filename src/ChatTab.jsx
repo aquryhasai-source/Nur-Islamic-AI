@@ -165,7 +165,7 @@ const sectionLabelOf = (line) => {
   return label && label.length <= 80 ? label : null;
 };
 const SECTION_LABEL_STYLE = { fontFamily:"var(--font-head)", fontWeight:700, color:"var(--gold)", letterSpacing:".012em", lineHeight:1.3, marginBottom:"0.35em" };
-const SECTION_CARD_STYLE = { background:"var(--panel)", border:"1px solid var(--lineSoft)", borderLeft:"3px solid var(--gold)", borderRadius:"12px", padding:"12px 15px" };
+const SECTION_CARD_STYLE = { background:"var(--panel)", border:"1px solid var(--lineSoft)", borderLeft:"3px solid var(--gold)", borderRadius:"12px", padding:"12px 15px", overflowWrap:"anywhere", wordBreak:"break-word" };
 
 const plainCopyText = (text) => (text || "")
   .replace(/^[ \t]*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, "$1:")
@@ -681,7 +681,14 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
   // Answers with several parts carry short section labels on their own line ("## What the Hadith says").
   // Each labelled section renders in a subtle card; intro and closing lines stay outside.
-  const renderMessage = (text, msgCitations) => {
+  const renderMessage = (rawText, msgCitations) => {
+    // Normalize non-breaking spaces/hyphens and Latin diacritics so existing and new replies wrap cleanly in plain text.
+    const text = (rawText || "")
+      .replace(/[\u00A0\u2007\u2009\u200A\u202F]/g, " ")
+      .replace(/\u2011/g, "-")
+      .replace(/[\u00C0-\u024F\u1E00-\u1EFF][\u0300-\u036F]*|[A-Za-z][\u0300-\u036F]+/g, (m) =>
+        m.normalize("NFD").replace(/[\u0300-\u036F]/g, "")
+      );
     const parts = [];
     let buf = [];
     const flush = () => {
@@ -689,15 +696,15 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
       if (chunk) parts.push({ type: "text", text: chunk });
       buf = [];
     };
-    for (const line of (text || "").split("\n")) {
+    for (const line of text.split("\n")) {
       const label = sectionLabelOf(line);
       if (label) { flush(); parts.push({ type: "label", text: label }); }
       else buf.push(line);
     }
     flush();
 
-    const base = { lineHeight:1.75, fontSize:`${14.5 * textSize}px` };
-    if (!parts.some(p => p.type === "label")) return <div style={base}>{renderInline(text || "", "", msgCitations)}</div>;
+    const base = { lineHeight:1.75, fontSize:`${14.5 * textSize}px`, overflowWrap:"anywhere", wordBreak:"break-word" };
+    if (!parts.some(p => p.type === "label")) return <div style={base}>{renderInline(text, "", msgCitations)}</div>;
 
     let intro = null;
     const sections = [];
@@ -819,7 +826,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
             </div>
           </div>
 
-          <div ref={scrollRef} onScroll={handleScroll} style={{ flex:1, overflowY:"auto", padding:"26px 20px", position:"relative" }}>
+          <div ref={scrollRef} onScroll={handleScroll} style={{ flex:1, overflowY:"auto", overflowX:"hidden", padding:"26px 20px", position:"relative" }}>
             <div style={{ maxWidth:"700px", width:"100%", margin:"0 auto" }}>
             {isEmpty && (
               <div style={{ textAlign:"center", paddingTop:"24px" }}>

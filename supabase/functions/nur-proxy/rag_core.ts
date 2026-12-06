@@ -464,6 +464,20 @@ export interface FinalizeResult {
 }
 
 /**
+ * Normalize model output typography: convert non-breaking/thin spaces to ASCII spaces,
+ * non-breaking hyphens to ASCII hyphens, and fold Latin diacritical marks (e.g. aḥkām, K̲h̲air)
+ * to plain ASCII letters while keeping Arabic/Urdu script untouched.
+ */
+export function normalizeTypography(text: string): string {
+  return text
+    .replace(/[\u00A0\u2007\u2009\u200A\u202F]/g, " ")
+    .replace(/\u2011/g, "-")
+    .replace(/[\u00C0-\u024F\u1E00-\u1EFF][\u0300-\u036F]*|[A-Za-z][\u0300-\u036F]+/g, (m) =>
+      m.normalize("NFD").replace(/[\u0300-\u036F]/g, "")
+    );
+}
+
+/**
  * Deterministic post-generation pipeline. `evidence` must already be the grader-approved set.
  * Order: drop unsupported sentences → numbers→names → drop invented school labels →
  * strip school claims without evidence → abstain if nothing is left.
@@ -477,6 +491,7 @@ export function finalizeAnswer(opts: {
   verdicts: Map<number, Verdict> | null;
   namedValidators?: (text: string) => { text: string; changed: boolean };
 }): FinalizeResult {
+  const rawNormalized = normalizeTypography(opts.raw);
   const index = buildCitationIndex(opts.evidence);
   const { drop } = sentencesToDrop(opts.claims, opts.verdicts, index.length > 0);
 
@@ -486,7 +501,7 @@ export function finalizeAnswer(opts: {
   const validNums = new Set(index.map(e => e.num));
   const hasScholarlyEvidence = index.some(e => e.sourceType === "scholarly");
   let schoolLabelDropped = false;
-  const { sentences: rawSentences } = splitSentences(opts.raw);
+  const { sentences: rawSentences } = splitSentences(rawNormalized);
   rawSentences.forEach((sent, i) => {
     const numGroups = [...sent.matchAll(/\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]/g)];
     if (numGroups.length > 0) {
@@ -497,7 +512,7 @@ export function finalizeAnswer(opts: {
     if (validateSchoolLabels(sent, index).removed > 0) { drop.add(i); if (!hasScholarlyEvidence) schoolLabelDropped = true; }
   });
 
-  let text = removeSentences(opts.raw, drop);
+  let text = removeSentences(rawNormalized, drop);
 
   const conv = convertNumericCitations(text, index);
   text = conv.text;

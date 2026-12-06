@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex,
-  extractClaimsCore, finalizeAnswer, extractJson,
+  extractClaimsCore, finalizeAnswer, extractJson, normalizeTypography,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
 import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
@@ -981,7 +981,7 @@ CITATION RULES — MANDATORY:
 2. Cite a source only if its text directly supports the sentence it is attached to. Do not cite a source that merely shares a word with the question.
 3. Never quote, cite or attribute any verse or hadith that is not in the list above. Never cite from memory.
 4. Never attribute a saying to the Prophet ﷺ unless that exact narration is in the list above.
-5. If the sources above do not settle the question, explain what they do establish and the principles they show, and say that applying them to this exact case is a matter for a qualified scholar. Speak about what the Quran and Sunnah say, never about what you were given: do not mention NŪR's library, database or search, and never write phrases such as "the sources available to me", "the sources we have" or "the sources provided". It is better to omit a citation than to misuse one.
+5. If the sources above do not settle the question, explain what they do establish and the principles they show, and say that applying them to this exact case is a matter for a qualified scholar. Speak about what the Quran and Sunnah say, never about what you were given: do not mention NUR's library, database or search, and never write phrases such as "the sources available to me", "the sources we have" or "the sources provided". It is better to omit a citation than to misuse one.
 ${schoolRule}
 7. Distinguish primary sources (Quran/Hadith) from scholarly interpretation.
 `
@@ -1005,7 +1005,7 @@ ISSUES THIS QUESTION INVOLVES (from question analysis — a map for structuring 
 `
     : "";
 
-  return `You are NŪR, a warm, caring and precise Islamic knowledge companion grounded in the Quran, authentic Sunnah, and recognized scholarship.
+  return `You are NUR, a warm, caring and precise Islamic knowledge companion grounded in the Quran, authentic Sunnah, and recognized scholarship.
 
 ${schoolContextBlock}
 
@@ -1042,7 +1042,11 @@ RESPONSE STYLE:
 - Flowing paragraphs, not bullets.
 - Distinguish consensus (ijma) from disagreement (ikhtilaf) only where the sources above show it.
 - For personal rulings, advise consulting a qualified scholar.
-- Match user's language.
+- LANGUAGE AND SCRIPT MATCHING:
+  - If the user writes in Roman Urdu or Hinglish (Urdu or Hindi in English letters, such as "wazu ka tarika batao"), reply in clean, everyday conversational Roman Urdu / Hinglish using ONLY standard ASCII English letters (A-Z, a-z), ordinary spaces, and standard hyphens "-". Never add diacritics, macrons, or underdots (write "ahkam", "masah", "tarika", "kohni", "takhnon", "kulli", "qirat" in plain letters). Never invent awkward or non-existent words, never mix stray English verbs mid-sentence (say "paani daal kar", "kulli karein", "naak saaf karein", NOT "poured karke" or "gargle karein"), and never switch into Urdu or Arabic script mid-answer.
+  - For common Islamic and everyday terms in Roman Urdu, use natural spoken words that Urdu speakers immediately recognize (for example: wazu, ghusl, niyyat, kulli, naak mein paani daalna, chehra, kohni tak baazu, sar ka masah, kaan, takhnon tak paon, tayammum, hadith, Sahaba).
+  - If the user writes in Urdu script (اردو), reply strictly in natural, idiomatic Urdu script without mixing Roman Urdu or English words.
+  - Always verify every number, repetition count, and body part directly against the retrieved English sources before translating (for instance, do not change "three times" to "do" or "chaar", and do not mistranslate "ankles" or "elbows").
 - 2-4 focused paragraphs.
 - SECTION LABELS: if the answer has three or more paragraphs, put a short label on its own line above each main part, written as "## Label" (2 to 5 words, in the user's language, no citations, no ending punctuation), with a blank line before and after it. Good labels name what the part covers, for example "## What the Qur'an says", "## What the Hadith says", "## Where scholars differ", "## In practice". Do not label the opening sentence or the closing line, use at most 4 labels, and never put a school's name in a label unless that school's ruling is listed above. Short answers of one or two paragraphs get no labels.
 - Close with one short, warm sentence inviting them to ask more, then end with: Allahu A'lam. (If the person expressed hopelessness or thoughts of self-harm, end with a caring line instead of "Allahu A'lam".)`;
@@ -1574,8 +1578,9 @@ Deno.serve(async (req: Request) => {
     const modelUsed = genResult.modelUsed;
 
     // Post-processing: Claims extraction and deterministic finalization
+    const cleanReply = normalizeTypography(genResult.reply);
     const index = buildCitationIndex(evidence);
-    const claims = extractClaimsCore(genResult.reply, index);
+    const claims = extractClaimsCore(cleanReply, index);
     const verdicts = null as Map<number, Verdict> | null; // single-pass: no verifier call
     
     // Deterministic post-processing: drop unsupported sentences, [n] → readable names,
@@ -1583,7 +1588,7 @@ Deno.serve(async (req: Request) => {
     let hadCitationIssues = false;
     const hadithContext = new Set(evidence.hadith.map(h => `${h.collection}-${h.number}`));
     const final = finalizeAnswer({
-      raw: genResult.reply, evidence, claims, verdicts,
+      raw: cleanReply, evidence, claims, verdicts,
       namedValidators: (t) => {
         const h = validateHadithCitations(t, hadithContext);
         const q = validateQuranCitations(h.text, evidence.quran);

@@ -342,3 +342,11 @@ test("fallback labels: short, non-English, single-source or already-labelled ans
   const urdu = "السلام علیکم۔ توکل کا مطلب اللہ پر بھروسہ ہے۔\n\n" + "قرآن میں مومن کی صفت بیان ہوئی ہے کہ وہ آخرت پر یقین رکھتا ہے اور اسی یقین سے اللہ پر بھروسہ پیدا ہوتا ہے [Al-Baqarah 2:4]۔ ".repeat(2) + "\n\n" + "نبی ﷺ نے فرمایا کہ امانت لوگوں کے دلوں کی جڑ میں اتری تھی اور پھر آہستہ آہستہ کم ہو جائے گی [Tirmidhi #2179]۔ ".repeat(2) + "\n\nعملی طور پر نیت کی تجدید کریں اور جائز اسباب اختیار کریں۔ کسی عالم سے رہنمائی لیں۔\n\nاللہ اعلم۔";
   assert.equal(addFallbackLabels(urdu), urdu);
 });
+
+test("finalizeAnswer normalizes non-breaking typography and Latin diacritics while preserving Arabic", () => {
+  const raw = "Dogs\u00A0for\u202Fhunting\u2007and\u2009khu\u00F1j‑e‑K\u0332h\u0332air a\u1E25k\u0101m السلام\u00A0علیکم ﷺ are exempt [1].";
+  const idx = buildCitationIndex(dogEv);
+  const r = finalizeAnswer({ raw, evidence: dogEv, claims: extractClaimsCore(raw, idx), verdicts: null });
+  assert.ok(!/[\u00A0\u2007\u2009\u200A\u202F\u2011]/.test(r.text), r.text);
+  assert.match(r.text, /Dogs for hunting and khunj-e-Khair ahkam السلام علیکم ﷺ are exempt/);
+});
