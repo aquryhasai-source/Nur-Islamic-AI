@@ -23,7 +23,7 @@ import {
 
 const GROQ_API_KEY = Deno.env.get("GROQ_API_KEY") ?? "";
 const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
-const LLM_PROVIDER = (Deno.env.get("NUR_LLM_PROVIDER") ?? "groq").toLowerCase();
+const LLM_PROVIDER = (Deno.env.get("NUR_LLM_PROVIDER") ?? (OPENROUTER_API_KEY ? "openrouter" : "groq")).toLowerCase();
 const OPENROUTER_PROVIDERS = (Deno.env.get("NUR_OPENROUTER_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -1084,7 +1084,7 @@ async function callGroqOnce(
     messages: [{ role: "system", content: systemPrompt }, ...messages.map((m) => ({ role: m.role, content: m.content }))],
   };
   if (opts.lowReasoning && model.includes("gpt-oss")) {
-    if (useOpenRouter) body.reasoning = { effort: "low" };
+    if (useOpenRouter) body.reasoning = { effort: "low", exclude: true };
     else body.reasoning_effort = "low";
   }
   if (useOpenRouter && OPENROUTER_PROVIDERS.length > 0) {
