@@ -596,3 +596,48 @@ export function finalizeAnswer(opts: {
     abstained,
   };
 }
+
+/**
+ * Keeps the latest user message plus as many recent prior turns as fit within `maxPriorChars`,
+ * ensuring the returned slice always begins with a user message.
+ */
+export function trimConversationHistory<T extends { role: string; content: string }>(
+  messages: T[],
+  maxPriorChars = 5000,
+): T[] {
+  if (messages.length <= 1 || maxPriorChars <= 0) {
+    return messages.length ? [messages[messages.length - 1]] : [];
+  }
+  const latest = messages[messages.length - 1];
+  const keptPrior: T[] = [];
+  let used = 0;
+  for (let i = messages.length - 2; i >= 0; i--) {
+    const len = messages[i].content.length;
+    if (used + len > maxPriorChars) break;
+    used += len;
+    keptPrior.unshift(messages[i]);
+  }
+  while (keptPrior.length && keptPrior[0].role !== "user") keptPrior.shift();
+  return [...keptPrior, latest];
+}
+
+/**
+ * Produces a smaller evidence bundle for 413 (payload too large) fallback retries,
+ * keeping top sources per category and capping long hadith snippets.
+ */
+export function compactEvidence<T extends EvidenceLike>(
+  evidence: T,
+  maxQuran = 4,
+  maxHadith = 4,
+  maxHadithChars = 600,
+): T {
+  return {
+    ...evidence,
+    quran: evidence.quran.slice(0, maxQuran),
+    hadith: evidence.hadith.slice(0, maxHadith).map((h) => ({
+      ...h,
+      translationEn: h.translationEn.slice(0, maxHadithChars),
+    })),
+    scholarly: evidence.scholarly.slice(0, 4),
+  };
+}

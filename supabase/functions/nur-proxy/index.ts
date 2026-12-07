@@ -3,6 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex,
   extractClaimsCore, finalizeAnswer, extractJson, normalizeTypography, extractFollowUps,
+  trimConversationHistory, compactEvidence,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
 import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
@@ -21,6 +22,9 @@ import {
 // ──────────────────────────────────────────────────────────────────────────────
 
 const GROQ_API_KEY = Deno.env.get("GROQ_API_KEY") ?? "";
+const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
+const LLM_PROVIDER = (Deno.env.get("NUR_LLM_PROVIDER") ?? "groq").toLowerCase();
+const OPENROUTER_PROVIDERS = (Deno.env.get("NUR_OPENROUTER_PROVIDERS") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
@@ -924,7 +928,8 @@ function buildSystemPrompt(evidence: EvidenceBundle, analysis: QueryAnalysis, us
   if (evidence.quran.length > 0) {
     srcBlock += "\n--- QURAN VERSES ---\n";
     for (const v of evidence.quran) {
-      srcBlock += `[${numFor.get(v.sourceId)}] Quran ${v.surah}:${v.ayah} (${v.surahName})\nArabic: ${v.arabicText}\nTranslation: "${v.translationEn}"\n\n`;
+      // Arabic text is omitted from the prompt to cut input tokens (the client fetches Uthmani Arabic separately when displaying citations).
+      srcBlock += `[${numFor.get(v.sourceId)}] Quran ${v.surah}:${v.ayah} (${v.surahName})\nTranslation: "${v.translationEn}"\n\n`;
     }
   }
   if (evidence.hadith.length > 0) {
@@ -1043,10 +1048,10 @@ RESPONSE STYLE:
 - Distinguish consensus (ijma) from disagreement (ikhtilaf) only where the sources above show it.
 - For personal rulings, advise consulting a qualified scholar.
 - LANGUAGE AND SCRIPT MATCHING:
-  - If the user writes in Roman Urdu or Hinglish (Urdu or Hindi in English letters, such as "wazu ka tarika batao"), reply in clean, everyday conversational Roman Urdu / Hinglish using ONLY standard ASCII English letters (A-Z, a-z), ordinary spaces, and standard hyphens "-". Never add diacritics, macrons, or underdots (write "ahkam", "masah", "tarika", "kohni", "takhnon", "kulli", "qirat" in plain letters). Never invent awkward or non-existent words, never mix stray English verbs mid-sentence (say "paani daal kar", "kulli karein", "naak saaf karein", NOT "poured karke" or "gargle karein"), and never switch into Urdu or Arabic script mid-answer.
-  - For common Islamic and everyday terms in Roman Urdu, use natural spoken words that Urdu speakers immediately recognize (for example: wazu, ghusl, niyyat, kulli, naak mein paani daalna, chehra, kohni tak baazu, sar ka masah, kaan, takhnon tak paon, tayammum, hadith, Sahaba).
-  - If the user writes in Urdu script (اردو), reply strictly in natural, idiomatic Urdu script without mixing Roman Urdu or English words.
-  - Always verify every number, repetition count, and body part directly against the retrieved English sources before translating (for instance, do not change "three times" to "do" or "chaar", and do not mistranslate "ankles" or "elbows").
+  - Always reply in the language and writing script of the user's LATEST message (unless they explicitly ask for another language). If the latest message is in English — even when it includes Islamic terms like wudu, salah, zakat, sawm, nikah, or hadith — reply strictly in English.
+  - Only if the user writes in Roman Urdu or Hinglish (Urdu or Hindi in English letters), reply in clean, everyday conversational Roman Urdu / Hinglish using ONLY standard ASCII English letters (A-Z, a-z), ordinary spaces, and standard hyphens "-". Never add diacritics, macrons, or underdots, never mix stray English verbs mid-sentence, and never switch into Urdu or Arabic script mid-answer.
+  - Only if the user writes in Urdu script (اردو), reply strictly in natural, idiomatic Urdu script without mixing Roman Urdu or English words.
+  - When replying in a non-English language, verify every number, count, and body part directly against the retrieved English sources before translating.
 - 2-4 focused paragraphs.
 - SECTION LABELS: if the answer has three or more paragraphs, put a short label on its own line above each main part, written as "## Label" (2 to 5 words, in the user's language, no citations, no ending punctuation), with a blank line before and after it. Good labels name what the part covers, for example "## What the Qur'an says", "## What the Hadith says", "## Where scholars differ", "## In practice". Do not label the opening sentence or the closing line, use at most 4 labels, and never put a school's name in a label unless that school's ruling is listed above. Short answers of one or two paragraphs get no labels.
 - Close with one short, warm sentence inviting them to ask more, then end with: Allahu A'lam. (If the person expressed hopelessness or thoughts of self-harm, end with a caring line instead of "Allahu A'lam".)
@@ -1057,55 +1062,106 @@ RESPONSE STYLE:
 // MODEL GENERATION
 // ──────────────────────────────────────────────────────────────────────────────
 
+type LlmCallResult =
+  | { ok: true; reply: string }
+  | { ok: false; rateLimited: true; retryAfter: number }
+  | { ok: false; payloadTooLarge: true; error: string }
+  | { ok: false; rateLimited: false; error: string };
+
 async function callGroqOnce(
   model: string, systemPrompt: string, messages: { role: string; content: string }[],
   opts: { maxTokens?: number; temperature?: number; lowReasoning?: boolean; track?: UsageTracker; role?: string; signal?: AbortSignal } = {},
-): Promise<
-  { ok: true; reply: string } | { ok: false; rateLimited: true; retryAfter: number } | { ok: false; rateLimited: false; error: string }
-> {
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+): Promise<LlmCallResult> {
+  const useOpenRouter = LLM_PROVIDER === "openrouter" && !!OPENROUTER_API_KEY;
+  const url = useOpenRouter
+    ? "https://openrouter.ai/api/v1/chat/completions"
+    : "https://api.groq.com/openai/v1/chat/completions";
+  const apiKey = useOpenRouter ? OPENROUTER_API_KEY : GROQ_API_KEY;
+  const body: Record<string, unknown> = {
+    model,
+    max_tokens: opts.maxTokens ?? 1650,
+    temperature: opts.temperature ?? 0.1,
+    messages: [{ role: "system", content: systemPrompt }, ...messages.map((m) => ({ role: m.role, content: m.content }))],
+  };
+  if (opts.lowReasoning && model.includes("gpt-oss")) {
+    if (useOpenRouter) body.reasoning = { effort: "low" };
+    else body.reasoning_effort = "low";
+  }
+  if (useOpenRouter && OPENROUTER_PROVIDERS.length > 0) {
+    body.provider = { order: OPENROUTER_PROVIDERS, allow_fallbacks: true };
+  }
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Authorization": `Bearer ${apiKey}`,
+  };
+  if (useOpenRouter) {
+    headers["HTTP-Referer"] = "https://nurislamicai.app";
+    headers["X-Title"] = "NUR Islamic AI";
+  }
+
+  const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${GROQ_API_KEY}` },
-    body: JSON.stringify({
-      model, max_tokens: opts.maxTokens ?? 1650, temperature: opts.temperature ?? 0.1,
-      ...(opts.lowReasoning && model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
-      messages: [{ role: "system", content: systemPrompt }, ...messages.map(m => ({ role: m.role, content: m.content }))],
-    }),
+    headers,
+    body: JSON.stringify(body),
     signal: opts.signal,
   });
   if (res.status === 429) {
     const retryAfterHeader = res.headers.get("retry-after");
     return { ok: false, rateLimited: true, retryAfter: retryAfterHeader ? parseInt(retryAfterHeader, 10) : 20 };
   }
+  if (res.status === 413) {
+    const err = await res.text();
+    return { ok: false, payloadTooLarge: true, error: `LLM 413: ${err.slice(0, 200)}` };
+  }
   if (!res.ok) {
     const err = await res.text();
-    return { ok: false, rateLimited: false, error: `Groq error ${res.status}: ${err.slice(0, 200)}` };
+    return { ok: false, rateLimited: false, error: `${useOpenRouter ? "OpenRouter" : "Groq"} error ${res.status}: ${err.slice(0, 200)}` };
   }
   const json = await res.json();
   opts.track?.add(opts.role ?? "call", model, json?.usage);
   return { ok: true, reply: (json.choices?.[0]?.message?.content ?? "").trim() };
 }
 
-async function generateReply(level: "light" | "complex", systemPrompt: string, messages: { role: string; content: string }[], track?: UsageTracker): Promise<
-  { reply: string; modelUsed: string } | { rateLimited: true; retryAfter: number } | { error: string }
+async function generateReply(
+  level: "light" | "complex",
+  buildPrompt: (ev: EvidenceBundle) => string,
+  evidence: EvidenceBundle,
+  messages: { role: string; content: string }[],
+  track?: UsageTracker,
+): Promise<
+  { reply: string; modelUsed: string; evidenceUsed: EvidenceBundle } | { rateLimited: true; retryAfter: number } | { error: string }
 > {
   const primaryModel = level === "light" ? MODEL_LIGHT : MODEL_COMPLEX;
   const trk = { track, role: "generate" };
+  const trimmedMsgs = trimConversationHistory(messages, 5000);
+  const systemPrompt = buildPrompt(evidence);
 
-  let result = await callGroqOnce(primaryModel, systemPrompt, messages, trk);
+  let result = await callGroqOnce(primaryModel, systemPrompt, trimmedMsgs, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
-  if (result.ok) return { reply: result.reply, modelUsed: primaryModel };
+  if ("payloadTooLarge" in result && result.payloadTooLarge) {
+    console.warn(`[nur-proxy] ${primaryModel} returned 413 (${result.error}). Retrying once with compact evidence & latest turn.`);
+    const compactEv = compactEvidence(evidence, 4, 4, 600);
+    const compactMsgs = trimConversationHistory(messages, 0);
+    const compactRes = await callGroqOnce(primaryModel, buildPrompt(compactEv), compactMsgs, { ...trk, maxTokens: 1200 });
+    if (compactRes.ok) return { reply: compactRes.reply, modelUsed: primaryModel, evidenceUsed: compactEv };
+    if ("rateLimited" in compactRes && compactRes.rateLimited) return compactRes;
+    if ("payloadTooLarge" in compactRes && compactRes.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
+    return { error: (compactRes as any).error };
+  }
+  if (result.ok) return { reply: result.reply, modelUsed: primaryModel, evidenceUsed: evidence };
 
   console.error(`[nur-proxy] ${primaryModel} failed: ${(result as any).error}. Retrying once.`);
-  result = await callGroqOnce(primaryModel, systemPrompt, messages, trk);
+  result = await callGroqOnce(primaryModel, systemPrompt, trimmedMsgs, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
-  if (result.ok) return { reply: result.reply, modelUsed: primaryModel };
+  if ("payloadTooLarge" in result && result.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
+  if (result.ok) return { reply: result.reply, modelUsed: primaryModel, evidenceUsed: evidence };
 
   if (level === "light") {
     console.error(`[nur-proxy] ${MODEL_LIGHT} failed twice, falling back to ${MODEL_COMPLEX}.`);
-    const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, messages, trk);
+    const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, trimmedMsgs, trk);
     if ("rateLimited" in fallback && fallback.rateLimited) return fallback;
-    if (fallback.ok) return { reply: fallback.reply, modelUsed: MODEL_COMPLEX };
+    if ("payloadTooLarge" in fallback && fallback.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
+    if (fallback.ok) return { reply: fallback.reply, modelUsed: MODEL_COMPLEX, evidenceUsed: evidence };
     return { error: (fallback as any).error };
   }
   return { error: (result as any).error };
@@ -1563,12 +1619,12 @@ Deno.serve(async (req: Request) => {
     console.log(`[RAG] retrieved quran=${evidence.quran.length} hadith=${evidence.hadith.length} scholarly=${evidence.scholarly.length}`);
 
     // Generation
-    const systemPrompt = buildSystemPrompt(evidence, analysis, userSchoolPref, concepts);
-    const genResult = await generateReply(routeLevel, systemPrompt, msgs, tokenUse);
+    const buildPrompt = (ev: EvidenceBundle) => buildSystemPrompt(ev, analysis, userSchoolPref, concepts);
+    const genResult = await generateReply(routeLevel, buildPrompt, evidence, msgs, tokenUse);
 
     if ("rateLimited" in genResult) {
       await refund();
-      console.error(`[nur-proxy] Groq rate limited, retry_after=${genResult.retryAfter}`);
+      console.error(`[nur-proxy] LLM rate limited, retry_after=${genResult.retryAfter}`);
       return reply({
         error: "NUR is getting a lot of requests right now. Please try again in a moment.",
         rate_limited: true, retry_after: genResult.retryAfter,
@@ -1577,30 +1633,31 @@ Deno.serve(async (req: Request) => {
     if ("error" in genResult) throw new Error(genResult.error);
 
     const modelUsed = genResult.modelUsed;
+    const evidenceUsed = genResult.evidenceUsed;
 
     // Post-processing: strip trailing FOLLOW_UPS block before claims extraction and finalization
     const { reply: bodyWithoutFollowUps, followUps: parsedFollowUps } = extractFollowUps(genResult.reply);
     const cleanReply = normalizeTypography(bodyWithoutFollowUps);
-    const index = buildCitationIndex(evidence);
+    const index = buildCitationIndex(evidenceUsed);
     const claims = extractClaimsCore(cleanReply, index);
     const verdicts = null as Map<number, Verdict> | null; // single-pass: no verifier call
     
     // Deterministic post-processing: drop unsupported sentences, [n] → readable names,
     // remove any citation/school label not backed by approved evidence, abstain if empty.
     let hadCitationIssues = false;
-    const hadithContext = new Set(evidence.hadith.map(h => `${h.collection}-${h.number}`));
+    const hadithContext = new Set(evidenceUsed.hadith.map(h => `${h.collection}-${h.number}`));
     const final = finalizeAnswer({
-      raw: cleanReply, evidence, claims, verdicts,
+      raw: cleanReply, evidence: evidenceUsed, claims, verdicts,
       namedValidators: (t) => {
         const h = validateHadithCitations(t, hadithContext);
-        const q = validateQuranCitations(h.text, evidence.quran);
+        const q = validateQuranCitations(h.text, evidenceUsed.quran);
         if (h.hadInvalid || q.hadInvalid) hadCitationIssues = true;
         return { text: q.text, changed: h.hadInvalid || q.hadInvalid };
       },
     });
     if (final.droppedUnknownNumbers > 0 || final.badLabelsRemoved > 0) hadCitationIssues = true;
 
-    const namedSchools = [...new Set(evidence.scholarly.map(x => x.school).filter(x => x !== "consensus" && x !== "difference"))];
+    const namedSchools = [...new Set(evidenceUsed.scholarly.map(x => x.school).filter(x => x !== "consensus" && x !== "difference"))];
     const schoolAttribution = namedSchools.length > 0
       ? `Scholarly views: ${namedSchools.map(x => x === "shafi" ? "Shafi'i" : x.charAt(0).toUpperCase() + x.slice(1)).join(", ")}`
       : final.citations.length > 0

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   extractJson, sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex, convertNumericCitations,
-  removeSentences, splitSentences, extractFollowUps,
+  removeSentences, splitSentences, extractFollowUps, trimConversationHistory, compactEvidence,
   stripUnsupportedSchoolClaims, SCHOOL_NOTE, prettifyTopic,
 } from "../rag_core.ts";
 
@@ -392,4 +392,37 @@ test("extractFollowUps handles markdown headings, numbered lists, diacritics, an
     "Tayammum ka tariqa kya hai?",
     "وضو کے فرائض کتنے ہیں؟",
   ]);
+});
+
+test("trimConversationHistory caps prior turns and starts on a user turn", () => {
+  const msgs = [
+    { role: "user", content: "first question" },
+    { role: "assistant", content: "a".repeat(200) },
+    { role: "user", content: "second" },
+    { role: "assistant", content: "b".repeat(20) },
+    { role: "user", content: "latest question" },
+  ];
+  assert.deepEqual(trimConversationHistory(msgs, 0), [{ role: "user", content: "latest question" }]);
+  assert.deepEqual(trimConversationHistory(msgs, 30), [
+    { role: "user", content: "second" },
+    { role: "assistant", content: "b".repeat(20) },
+    { role: "user", content: "latest question" },
+  ]);
+  // If budget fits assistant turn but not its preceding user turn, leading assistant is dropped
+  assert.deepEqual(trimConversationHistory(msgs, 22), [{ role: "user", content: "latest question" }]);
+});
+
+test("compactEvidence caps counts and truncates long hadith translations without mutating input", () => {
+  const big = {
+    quran: Array.from({ length: 8 }, (_, i) => ({ sourceId: `quran:2:${i + 1}`, surah: 2, ayah: i + 1, surahName: "Al-Baqarah", translationEn: "verse" })),
+    hadith: Array.from({ length: 8 }, (_, i) => ({ sourceId: `hadith:bukhari:${i + 1}`, collection: "bukhari", collectionLabel: "Sahih Bukhari", number: i + 1, translationEn: "x".repeat(1200) })),
+    scholarly: Array.from({ length: 6 }, (_, i) => ({ sourceId: `scholar:hanafi:t${i}`, school: "hanafi", topic: `t${i}`, ruling: "permissible", notes: "n" })),
+  };
+  const small = compactEvidence(big, 4, 4, 600);
+  assert.equal(small.quran.length, 4);
+  assert.equal(small.hadith.length, 4);
+  assert.equal(small.hadith[0].translationEn.length, 600);
+  assert.equal(small.scholarly.length, 4);
+  assert.equal(big.quran.length, 8);
+  assert.equal(big.hadith[0].translationEn.length, 1200);
 });
