@@ -472,6 +472,8 @@ export function normalizeTypography(text: string): string {
   return text
     .replace(/[\u00A0\u2007\u2009\u200A\u202F]/g, " ")
     .replace(/\u2011/g, "-")
+    .replace(/[\u3010\uFF3B]/g, "[")
+    .replace(/[\u3011\uFF3D]/g, "]")
     .replace(/[\u00C0-\u024F\u1E00-\u1EFF][\u0300-\u036F]*|[A-Za-z][\u0300-\u036F]+/g, (m) =>
       m.normalize("NFD").replace(/[\u0300-\u036F]/g, "")
     );
@@ -502,7 +504,7 @@ export function extractFollowUps(raw: string): { reply: string; followUps: strin
       .replace(/^(?:[-*•]+|\d+[.)])\s+/, "")
       .replace(/^\*{1,2}([^*]+)\*{1,2}$/, "$1")
       .replace(/^["'“”]+|["'“”]+$/g, "")
-      .replace(/\s*\[[^\]]{1,40}\]/g, "");
+      .replace(/\s*[\[【\uFF3B][^\]】\uFF3D]{1,40}[\]】\uFF3D]/g, "");
     line = normalizeTypography(line).replace(/\s+/g, " ").trim();
     if (!line) continue;
     if (/^(?:Allahu A['’]?lam|اللہ اعلم)[.۔!]?$/i.test(line)) continue;

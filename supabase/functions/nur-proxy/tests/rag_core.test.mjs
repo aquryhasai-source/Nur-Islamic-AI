@@ -426,3 +426,18 @@ test("compactEvidence caps counts and truncates long hadith translations without
   assert.equal(big.quran.length, 8);
   assert.equal(big.hadith[0].translationEn.length, 1200);
 });
+
+test("finalizeAnswer and extractFollowUps normalize fullwidth citation brackets", () => {
+  const raw = "The Qur'an commands patience 【1】 and the Prophet ﷺ taught kindness ［3］ in daily life. Allahu A'lam.\n\nFOLLOW_UPS:\n- What does the Quran say about patience? 【1】\n- Can you share another hadith? ［3］";
+  const { reply, followUps } = extractFollowUps(raw);
+  const idx = buildCitationIndex(ev);
+  const res = finalizeAnswer({ raw: reply, evidence: ev, claims: extractClaimsCore(reply, idx), verdicts: null });
+  assert.ok(!/[【】［］]/.test(res.text), res.text);
+  assert.match(res.text, /\[Al-Baqarah 2:45\]/);
+  assert.match(res.text, /\[Sahih Bukhari #5483\]/);
+  assert.equal(res.citations.length, 2);
+  assert.deepEqual(followUps, [
+    "What does the Quran say about patience?",
+    "Can you share another hadith?",
+  ]);
+});
