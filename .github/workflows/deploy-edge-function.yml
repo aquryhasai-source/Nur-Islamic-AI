@@ -17,6 +17,7 @@ on:
         options:
           - nur-proxy
           - post-daily-hadith-social
+          - nur-rp-webhook
         default: nur-proxy
 
 concurrency:
@@ -47,7 +48,7 @@ jobs:
       - name: Deploy
         run: |
           case "$FUNC" in
-            nur-proxy) FLAGS="--no-verify-jwt" ;;
+            nur-proxy|nur-rp-webhook) FLAGS="--no-verify-jwt" ;;
             post-daily-hadith-social) FLAGS="" ;;
             *) echo "::error::Unknown function $FUNC"; exit 1 ;;
           esac

@@ -49,8 +49,8 @@ function runFfmpeg(args) {
   });
 }
 
-async function fetchToFile(url, path) {
-  const res = await fetch(url);
+async function fetchToFile(url, path, options) {
+  const res = await fetch(url, options);
   if (!res.ok) throw new Error(`fetch failed (${url}): ${res.status}`);
   await writeFile(path, Buffer.from(await res.arrayBuffer()));
 }
@@ -87,7 +87,7 @@ export default async function handler(req, res) {
   try {
     // 1. Vertical hadith card -- static, same design as the photo post
     const imageUrl = `${CARD_BASE_URL}?text=${encodeURIComponent(hadith_text)}&ref=${encodeURIComponent(reference)}&format=reel`;
-    await fetchToFile(imageUrl, imagePath);
+    await fetchToFile(imageUrl, imagePath, { headers: { "x-nur-secret": expected } });
 
     // 2. Two-layer ambient bed (thunder + ocean), trimmed/faded identically
     await Promise.all([

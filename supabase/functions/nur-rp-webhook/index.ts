@@ -10,6 +10,7 @@ import {
   getAllowedPlanIds,
   parseCsvEnv,
   resolveSubscriptionFromRazorpayApi,
+  saveSubscription,
   validatePlanPayment,
   verifySignature,
 } from "./subscription.ts";
@@ -200,7 +201,6 @@ Deno.serve(async (req: Request) => {
 
       const email = extractCustomerEmail(payload);
       const name = extractCustomerName(payload);
-      let isNewLicense = false;
 
       if (!row) {
         if (!email) {
@@ -224,27 +224,29 @@ Deno.serve(async (req: Request) => {
         ({ data: row } = await supabase.from("licenses")
           .select("id, unlock_code, revoked_at, email")
           .eq("stripe_payment_id", key).maybeSingle());
-        isNewLicense = !dbError;
       }
 
       if (!row || row.revoked_at) return reply({ received: true });
 
       const subPatch = buildSubscriptionUpdate(subscription, "active", undefined, payment);
       const planPeriod = DEFAULT_PRO_PLANS[planId]?.billingPeriod ?? "monthly";
-      const { error: subErr } = await supabase.from("subscriptions").upsert({
+      const { created, error: subErr } = await saveSubscription(supabase, {
         license_id: row.id,
         subscription_id: subId,
         plan: planPeriod,
         ...subPatch,
-      }, { onConflict: "subscription_id" });
+      });
 
       if (subErr) {
-        console.error("Supabase subscriptions upsert error:", subErr.message);
+        console.error("Supabase subscriptions save error:", subErr.message);
         return reply({ error: "DB error" }, 500); // Razorpay will retry
       }
 
-      if (isNewLicense && email) {
-        await deliverUnlockEmail(email, row.unlock_code, name, subId);
+      // Send the code when the subscription is first recorded, not when the licence is first created:
+      // a retry after a failed save finds the licence already there but has not emailed it yet.
+      const to = email || row.email;
+      if (created && to) {
+        await deliverUnlockEmail(to, row.unlock_code, name, subId);
       }
       return reply({ success: true, event, subscription_id: subId });
     }
