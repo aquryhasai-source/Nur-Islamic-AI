@@ -202,3 +202,19 @@ export async function resolveSubscriptionFromRazorpayApi(opts: {
   }
   return undefined;
 }
+
+/**
+ * Saves the subscription row and reports whether this call created it. The unique subscription_id makes
+ * that atomic, so the unlock-code email goes out exactly once, including when an earlier attempt created
+ * the licence but failed here and Razorpay retried.
+ */
+export async function saveSubscription(
+  db: any,
+  row: Record<string, unknown> & { subscription_id: string },
+): Promise<{ created: boolean; error?: { message: string } }> {
+  const { error: insertError } = await db.from("subscriptions").insert(row);
+  if (!insertError) return { created: true };
+  if (insertError.code !== "23505") return { created: false, error: insertError };
+  const { error } = await db.from("subscriptions").update(row).eq("subscription_id", row.subscription_id);
+  return error ? { created: false, error } : { created: false };
+}

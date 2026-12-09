@@ -1,9 +1,9 @@
 // Renders a shareable "Hadith of the Day" card as a PNG image.
-// Public URL: https://nurislamicai.app/api/hadith-card?text=...&ref=...
+// URL: https://nurislamicai.app/api/hadith-card?text=...&ref=...
+// Private: callers must send the x-nur-secret header (NUR_INTERNAL_SECRET).
 // Add &format=reel to get a vertical (1080x1920) render for the video Reel;
 // omit it (or use any other value) for the original square (1080x1080) post image.
-// Meta's Graph API fetches this URL directly when posting to Facebook/Instagram,
-// and hadith-reel.js fetches the reel variant as the still frame for the video.
+// hadith-reel.js fetches the reel variant as the still frame for the video.
 //
 // Written with React.createElement (no JSX) so this plain .js file needs no
 // JSX transform -- Vercel's zero-config Functions only recognize .js/.ts for
@@ -14,9 +14,22 @@ import React from "react";
 
 export const config = { runtime: "edge" };
 
+// Constant-time comparison (node:crypto isn't available in the Edge runtime).
+function sameSecret(expected, got) {
+  if (!expected || expected.length !== got.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ got.charCodeAt(i);
+  return diff === 0;
+}
+
 export default async function handler(req) {
+  // Only our own reel builder may render cards. Without this, anyone could put made-up text under
+  // the NUR "Hadith of the Day" branding on our domain. Fails closed if the secret isn't configured.
+  if (!sameSecret(process.env.NUR_INTERNAL_SECRET || "", req.headers.get("x-nur-secret") || "")) {
+    return new Response("Unauthorized", { status: 401, headers: { "cache-control": "no-store" } });
+  }
   const { searchParams } = new URL(req.url);
-  // Public endpoint: cap the input so it can't be used as a free arbitrary-image generator.
+  // Cap the input so an oversized hadith can't blow up the layout.
   const text = (searchParams.get("text") || "").slice(0, 700);
   const ref = (searchParams.get("ref") || "").slice(0, 120);
   const isReel = searchParams.get("format") === "reel";
@@ -81,6 +94,7 @@ export default async function handler(req) {
         `\u2014 ${ref}`,
       ),
     ),
-    dimensions,
+    // Never cache: a cached copy would be served without the secret check above.
+    { ...dimensions, headers: { "cache-control": "no-store" } },
   );
 }
