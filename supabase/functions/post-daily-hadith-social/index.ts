@@ -8,6 +8,21 @@ const IG_USER_ID = Deno.env.get("META_IG_USER_ID")!;
 const REEL_URL = "https://nurislamicai.app/api/hadith-reel";
 const GRAPH = "https://graph.facebook.com/v21.0";
 
+// Only accept pre-rendered Reel URLs hosted on our own Vercel Blob storage.
+function isValidBlobReelUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  try {
+    const u = new URL(raw);
+    return (
+      u.protocol === "https:" &&
+      u.hostname.endsWith(".public.blob.vercel-storage.com") &&
+      u.pathname.startsWith("/reels/")
+    );
+  } catch {
+    return false;
+  }
+}
+
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -117,6 +132,10 @@ Deno.serve(async (req) => {
   keepQdrantAlive();
 
   try {
+    const body = await req.json().catch(() => ({}));
+    const requestedVideoUrl = isValidBlobReelUrl(body?.video_url) ? body.video_url : null;
+    const requestedHadithId = body?.hadith_id != null ? String(body.hadith_id) : null;
+
     // Light housekeeping so the dedup table doesn't grow forever
     await supabase
       .from("social_posts_sent")
@@ -134,7 +153,10 @@ Deno.serve(async (req) => {
     const dayOfYear = Math.floor(
       (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000,
     );
-    const hadith = hadiths[dayOfYear % hadiths.length];
+    const hadith =
+      (requestedHadithId
+        ? hadiths.find((h) => String(h.id) === requestedHadithId)
+        : undefined) ?? hadiths[dayOfYear % hadiths.length];
 
     // Atomic claim: if this insert fails (duplicate key), today's post has already been made/claimed
     const postDate = new Date().toISOString().slice(0, 10);
@@ -148,31 +170,34 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Shared secret for the Vercel reel endpoint (stored in Vault; Vercel holds the same value).
-    const { data: internalSecret } = await supabase.rpc("get_internal_secret");
+    let videoUrl = requestedVideoUrl;
+    if (!videoUrl) {
+      // Shared secret for the Vercel reel endpoint (stored in Vault; Vercel holds the same value).
+      const { data: internalSecret } = await supabase.rpc("get_internal_secret");
 
-    // Build the Reel (static hadith card + ambient audio) via the Vercel function
-    const reelRes = await fetch(REEL_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-nur-secret": typeof internalSecret === "string" ? internalSecret : "",
-      },
-      body: JSON.stringify({
-        hadith_text: hadith.hadith_text,
-        reference: hadith.reference,
-        hadith_id: hadith.id,
-      }),
-    });
-    const reelData = await reelRes.json();
-    if (!reelData.video_url) {
-      console.error("reel generation failed:", JSON.stringify(reelData));
-      return new Response(
-        JSON.stringify({ error: "reel generation failed" }),
-        { status: 500, headers: { "Content-Type": "application/json" } },
-      );
+      // Fallback: build the Reel (static hadith card + ambient audio) via the Vercel function
+      const reelRes = await fetch(REEL_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-nur-secret": typeof internalSecret === "string" ? internalSecret : "",
+        },
+        body: JSON.stringify({
+          hadith_text: hadith.hadith_text,
+          reference: hadith.reference,
+          hadith_id: hadith.id,
+        }),
+      });
+      const reelData = await reelRes.json();
+      if (!reelData.video_url) {
+        console.error("reel generation failed:", JSON.stringify(reelData));
+        return new Response(
+          JSON.stringify({ error: "reel generation failed" }),
+          { status: 500, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      videoUrl = reelData.video_url;
     }
-    const videoUrl = reelData.video_url;
     const caption = `${hadith.hadith_text}\n\n— ${hadith.reference}\n\n#Hadith #Islam #DailyHadith #NurIslamicAI`;
 
     const results: Record<string, unknown> = {};

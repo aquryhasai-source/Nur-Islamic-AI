@@ -1,0 +1,135 @@
+# Daily Hadith Storyboard Reel Generator (Option B2)
+#
+# Runs daily at 02:45 UTC (08:15 AM IST) — 45 minutes before the Supabase pg_cron
+# fallback (`post-daily-hadith-social-9am-ist`).
+#
+# Required GitHub Repository Secrets (only 4 required):
+#   SUPABASE_SERVICE_ROLE_KEY - Service role key for Nur Islamic AI
+#   CRON_SECRET               - Same secret stored in Supabase Vault (check_cron_secret)
+#   BLOB_READ_WRITE_TOKEN     - Vercel Blob read/write token
+#   ELEVENLABS_API_KEY        - ElevenLabs API key (auto-falls back to edge-tts if exhausted)
+#   OPENROUTER_API_KEY / GROQ_API_KEY - Optional; deterministic storyboard fallback built in
+
+name: Generate Daily Hadith Reel
+
+on:
+  schedule:
+    - cron: "45 2 * * *" # 08:15 AM IST daily
+  workflow_dispatch:
+    inputs:
+      hadith_text:
+        description: Optional custom Hadith text (leave empty to pick today's row from Supabase)
+        required: false
+        default: ""
+      reference:
+        description: Optional Hadith reference (e.g. Sahih Muslim 2564)
+        required: false
+        default: ""
+      publish_now:
+        description: Upload to Vercel Blob and publish to Instagram/Facebook (false = preview artifact only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: generate-daily-hadith-reel
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  render-reel:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hadith-reel
+    env:
+      SUPABASE_URL: https://dvcuisgpptxhjgiasqlp.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      ELEVENLABS_VOICE_ID: nPczCjzI2devNBz1zQrb
+      ELEVENLABS_MODEL: eleven_multilingual_v2
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: hadith-reel/package-lock.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: hadith-reel/requirements.txt
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Node dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Ensure Remotion headless browser
+        run: npx remotion browser ensure
+
+      - name: Install Python TTS and Whisper dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate narration, timings, and storyboard props
+        env:
+          INPUT_TEXT: ${{ inputs.hadith_text }}
+          INPUT_REF: ${{ inputs.reference }}
+        run: |
+          if [ -n "$INPUT_TEXT" ] && [ -n "$INPUT_REF" ]; then
+            python scripts/generate_daily_reel.py --hadith-text "$INPUT_TEXT" --reference "$INPUT_REF"
+          else
+            python scripts/generate_daily_reel.py
+          fi
+
+      - name: Render Daily Hadith Reel MP4
+        run: |
+          mkdir -p out
+          npx remotion render src/index.tsx DailyHadithStoryboard out/daily_hadith.mp4 \
+            --props=props.json \
+            --concurrency=1 \
+            --pixel-format=yuv420p
+
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-hadith-reel
+          path: |
+            hadith-reel/out/daily_hadith.mp4
+            hadith-reel/props.json
+          retention-days: 7
+
+      - name: Upload to Vercel Blob
+        if: ${{ github.event_name == 'schedule' || inputs.publish_now == true }}
+        id: blob
+        run: |
+          HADITH_ID=$(node -e 'const p=JSON.parse(require("fs").readFileSync("props.json","utf8")); console.log(p.spec.id);')
+          RESULT=$(node scripts/upload_blob.mjs out/daily_hadith.mp4 "$HADITH_ID")
+          echo "$RESULT"
+          VIDEO_URL=$(node -e 'console.log(JSON.parse(process.argv[1]).video_url)' "$RESULT")
+          echo "video_url=$VIDEO_URL" >> "$GITHUB_OUTPUT"
+          echo "hadith_id=$HADITH_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Publish via Supabase post-daily-hadith-social
+        if: ${{ github.event_name == 'schedule' || inputs.publish_now == true }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          PAYLOAD=$(node -e 'console.log(JSON.stringify({ video_url: process.argv[1], hadith_id: process.argv[2] }))' "${{ steps.blob.outputs.video_url }}" "${{ steps.blob.outputs.hadith_id }}")
+          curl -fsS -X POST "${SUPABASE_URL}/functions/v1/post-daily-hadith-social" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "x-cron-secret: ${CRON_SECRET}" \
+            -d "$PAYLOAD"

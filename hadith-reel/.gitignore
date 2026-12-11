@@ -1,0 +1,7 @@
+node_modules/
+out/
+public/audio/daily_narration.mp3
+props.json
+.remotion/
+__pycache__/
+*.pyc

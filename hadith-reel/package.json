@@ -1,0 +1,21 @@
+{
+  "name": "nur-hadith-reel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automated minimalist Remotion storyboard generator for Daily Hadith Reels",
+  "scripts": {
+    "compositions": "remotion compositions src/index.tsx",
+    "render": "remotion render src/index.tsx DailyHadithStoryboard out/daily_hadith.mp4 --concurrency=1 --gl=angle --pixel-format=yuv420p"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.542",
+    "@vercel/blob": "^2.8.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "remotion": "^4.0.542"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "typescript": "^5.8.2"
+  }
+}
