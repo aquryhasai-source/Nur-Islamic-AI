@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { Analytics } from "@vercel/analytics/react";
 import "./theme.css";
 import NurApp from "./NurApp.jsx";
 import Landing from "./Landing.jsx";
@@ -14,4 +15,9 @@ const PAGE_HASHES = ["profile","bookmarks","qibla","calendar","recent","getpro",
 const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone;
 const showApp = path.startsWith("/app") || PAGE_HASHES.includes(hash) || standalone;
 
-createRoot(document.getElementById("root")).render(showApp ? <NurApp /> : <Landing />);
+createRoot(document.getElementById("root")).render(
+  <>
+    {showApp ? <NurApp /> : <Landing />}
+    <Analytics />
+  </>
+);
