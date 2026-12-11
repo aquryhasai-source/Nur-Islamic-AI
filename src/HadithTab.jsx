@@ -22,8 +22,10 @@ function Loader({ label }) {
 async function fetchCollection(id) {
   if (hadithCache[id]) return hadithCache[id];
   const res = await fetch(hadithUrl(id));
+  if (!res.ok) throw new Error(`Failed to load ${id} (${res.status})`);
   const data = await res.json();
-  hadithCache[id] = data.hadiths || [];
+  // Some upstream editions (notably Sahih Muslim's intro/sub-entries) contain empty placeholder slots.
+  hadithCache[id] = (data.hadiths || []).filter((h) => (h.text || "").trim().length > 0);
   return hadithCache[id];
 }
 

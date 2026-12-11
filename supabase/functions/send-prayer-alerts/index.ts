@@ -22,6 +22,9 @@ async function authorised(req: Request): Promise<boolean> {
 
 // Matches PrayerTimesPage.jsx's PRAYER_LIST (alarm-eligible prayers only — no Sunrise)
 const PRAYERS = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"];
+// Prayer alerts expire after 15 minutes so offline devices never receive stale
+// prayer reminders from previous days when opened later.
+const PRAYER_TTL_SECONDS = 15 * 60;
 
 function localDateAndTime(tz: string | null) {
   const now = new Date();
@@ -132,13 +135,18 @@ Deno.serve(async (req) => {
       if (claimErr) continue;
 
       try {
+        const sentAt = Date.now();
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
           JSON.stringify({
             title: `🕌 ${prayer} — Time to Pray`,
             body: `It's ${prayerTime} — time for ${prayer} prayer.`,
             url: "/#prayers",
+            tag: "nur-prayer-alert",
+            sentAt,
+            expiresAt: sentAt + PRAYER_TTL_SECONDS * 1000,
           }),
+          { TTL: PRAYER_TTL_SECONDS },
         );
         sent++;
       } catch (err) {

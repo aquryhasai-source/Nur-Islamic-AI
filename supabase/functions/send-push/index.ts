@@ -14,6 +14,9 @@ const supabase = createClient(
 );
 
 const SITE_ORIGIN = "https://nurislamicai.app";
+// Default push TTL (6 hours) instead of web-push's 4-week default, so offline
+// devices don't receive days of backlogged daily notifications on wakeup.
+const DEFAULT_TTL_SECONDS = 6 * 60 * 60;
 const json = (obj: unknown, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
 
@@ -40,7 +43,14 @@ Deno.serve(async (req) => {
   if (!(await authorised(req))) return json({ error: "Unauthorized" }, 401);
 
   try {
-    const { device_id, title, body, url, icon } = await req.json().catch(() => ({}));
+    const { device_id, title, body, url, ttlSeconds, tag } = await req.json().catch(() => ({}));
+
+    const ttl =
+      typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds) && ttlSeconds >= 60 && ttlSeconds <= 86400
+        ? Math.floor(ttlSeconds)
+        : DEFAULT_TTL_SECONDS;
+    const sentAt = Date.now();
+    const expiresAt = sentAt + ttl * 1000;
 
     let query = supabase.from("push_subscriptions").select("*");
     if (device_id) query = query.eq("device_id", device_id);
@@ -53,6 +63,9 @@ Deno.serve(async (req) => {
       body: typeof body === "string" ? body.slice(0, 600) : "",
       url: safeUrl(url),
       icon: "/icon-192.png",
+      tag: typeof tag === "string" && tag ? tag.slice(0, 64) : "nur-daily-hadith",
+      sentAt,
+      expiresAt,
     });
 
     const results = await Promise.allSettled(
@@ -61,6 +74,7 @@ Deno.serve(async (req) => {
           .sendNotification(
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             payload,
+            { TTL: ttl },
           )
           .catch(async (err) => {
             if (err.statusCode === 410 || err.statusCode === 404) {

@@ -2,7 +2,7 @@
 // Combines: PWA offline caching (restored from the pre-OneSignal version)
 // + self-hosted push notifications (VAPID/web-push, no vendor SDK).
 
-const CACHE_NAME = "nur-v2"; // bumped: old caches (incl. any cached non-OK/cross-origin entries) are purged on activate
+const CACHE_NAME = "nur-v3"; // bumped: ensures installed PWAs pick up stale-push expiry check & purge old caches
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -62,11 +62,23 @@ self.addEventListener("push", (event) => {
     data = { title: "NŪR Islamic AI", body: event.data ? event.data.text() : "" };
   }
 
+  // Drop stale notifications queued while the phone/laptop was offline.
+  // Primary expiry is enforced by the push service via server TTL; this device-clock
+  // check ensures anything delivered past its expiry window is silently ignored.
+  const now = Date.now();
+  const expiresAt = typeof data.expiresAt === "number" ? data.expiresAt : null;
+  if (expiresAt !== null && now > expiresAt) {
+    return;
+  }
+
   const title = data.title || "NŪR Islamic AI";
   const options = {
     body: data.body || "",
     icon: data.icon || "/icon-192.png",
     badge: data.badge || "/icon-192.png",
+    tag: typeof data.tag === "string" && data.tag ? data.tag : "nur-notification",
+    renotify: true,
+    timestamp: typeof data.sentAt === "number" ? data.sentAt : now,
     data: { url: data.url || "/app" },
   };
 
