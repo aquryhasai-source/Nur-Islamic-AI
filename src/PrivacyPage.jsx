@@ -115,7 +115,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <P>✗ &nbsp;Your precise GPS location unless you turn on prayer-time notifications — in that case the city or coordinates you chose are kept with your notification subscription so alerts arrive at the right time (turn notifications off to remove it)</P>
           <P>✗ &nbsp;Card or other payment details (handled entirely by our payment providers)</P>
           <P>✗ &nbsp;Your chat history. It stays on your device; only the filtered questions described above are saved</P>
-          <P>✗ &nbsp;Cookies, ads or tracking scripts of our own or from third-party ad networks</P>
+          <P>✗ &nbsp;Cookies, ads, or tracking scripts from third-party ad networks</P>
           <P last>✗ &nbsp;Anything we sell or share for advertising</P>
         </Section>
 
@@ -124,7 +124,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
           <P>· <strong style={{ color:textClr }}>Groq (AI answers)</strong> — receives your conversation and the Quran and Hadith passages we retrieved, to write the answer.</P>
           <P>· <strong style={{ color:textClr }}>Embeddings &amp; Qdrant Cloud (semantic search)</strong> — your question text is converted into a numerical vector by our configured embedding provider (Google Gemini or OpenAI) and matched against Qdrant Cloud (which holds only passage IDs and numerical vectors, no scripture text or personal data).</P>
           <P>· <strong style={{ color:textClr }}>Supabase (database and server functions)</strong> — stores the records described above. Our database is hosted in Mumbai, India.</P>
-          <P>· <strong style={{ color:textClr }}>Vercel (hosting)</strong> — serves the app and sees standard request details such as your IP address and browser type.</P>
+          <P>· <strong style={{ color:textClr }}>Vercel (hosting)</strong> — serves the app and sees standard request details such as your IP address and browser type. Its cookie-free Web Analytics also counts page visits, with the referring site, country, device and browser, so we can see overall traffic.</P>
           <P>· <strong style={{ color:textClr }}>Prayer times, calendar &amp; location</strong> — Aladhan (prayer times and Hijri dates), Open-Meteo (city search) and OpenStreetMap Nominatim (turning coordinates into a place name). Your city or coordinates go to them directly from your browser when you use these features. We do not store them unless you turn on notifications.</P>
           <P>· <strong style={{ color:textClr }}>Quran &amp; Hadith content</strong> — verse text comes from alquran.cloud and Hadith text from a public dataset delivered through jsDelivr. No personal data is included, though like any website they can see your IP address.</P>
           <P>· <strong style={{ color:textClr }}>Push notifications</strong> — if you opt in, your device's push subscription (endpoint and encryption keys), timezone and chosen city are stored on our Supabase backend and used only to send you app notifications such as prayer alerts and the daily Hadith.</P>
@@ -170,7 +170,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
   if (docked) {
     const ts = textSize || 1;
     return (
-      <LegalLayout title="Privacy Policy" updated="Last updated: 6 December 2026" toc={TOC} textSize={textSize}>
+      <LegalLayout title="Privacy Policy" updated="Last updated: 11 December 2026" toc={TOC} textSize={textSize}>
         <div className="card" style={{ padding:"24px 28px", marginBottom:"20px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", color:gold }}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.4 7 9 4.2-1.6 7-4.8 7-9V6l-7-2.5Z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>
@@ -205,7 +205,7 @@ export default function PrivacyPage({ onBack, onOpenSidebar, lightMode, textSize
 
       <div style={{ flex:1, overflowY:"auto", padding:"24px 20px 52px" }}>
 
-        <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginBottom:"20px" }}>Last updated: 6 December 2026</div>
+        <div style={{ color:textDim, fontSize:`${11*textSize}px`, marginBottom:"20px" }}>Last updated: 11 December 2026</div>
 
         <div style={{ background:goldFaint, border:`1px solid ${goldBdr}`, borderRadius:"14px", padding:"16px 18px", marginBottom:"24px" }}>
           <div style={{ color:gold, fontFamily:"var(--font-head)", fontSize:`${15 * textSize}px`, fontWeight:700, marginBottom:"6px" }}>Our Commitment</div>

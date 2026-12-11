@@ -8,6 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@vercel/analytics": "^1.6.1",
     "@vercel/blob": "^2.8.2",
     "@vercel/og": "^0.6.3",
     "d3-geo": "^3.1.1",
