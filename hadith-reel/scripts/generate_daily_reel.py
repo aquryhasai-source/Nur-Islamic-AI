@@ -61,8 +61,10 @@ def fetch_todays_hadith() -> dict:
     if not rows:
         raise RuntimeError("daily_hadiths table returned 0 rows.")
 
-    now = datetime.datetime.now(datetime.timezone.utc)
-    day_of_year = now.timetuple().tm_yday
+    # REEL_DATE is the date the Reel will be posted, which can be tomorrow when it is prepared in advance.
+    target = os.environ.get("REEL_DATE", "").strip()
+    day = datetime.date.fromisoformat(target) if target else datetime.datetime.now(datetime.timezone.utc).date()
+    day_of_year = day.timetuple().tm_yday
     chosen = rows[day_of_year % len(rows)]
     return {
         "id": str(chosen["id"]),
