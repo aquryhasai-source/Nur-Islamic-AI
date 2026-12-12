@@ -1,7 +1,9 @@
 # Daily Hadith Storyboard Reel Generator (Option B2)
 #
-# Runs daily at 02:45 UTC (08:15 AM IST) — 45 minutes before the Supabase pg_cron
-# fallback (`post-daily-hadith-social-9am-ist`).
+# Prepares the Reel ahead of time and queues it in public.daily_reels. It does not post on a schedule:
+# Supabase pg_cron (`post-daily-hadith-social-9am-ist`) posts the queued Reel at 09:00 IST, and falls
+# back to the static card if nothing is queued. GitHub can delay or drop scheduled runs, so there are
+# three chances before each post; later ones do nothing once a Reel is queued.
 #
 # Required GitHub Repository Secrets (only 4 required):
 #   SUPABASE_SERVICE_ROLE_KEY - Service role key for Nur Islamic AI
@@ -14,7 +16,9 @@ name: Generate Daily Hadith Reel
 
 on:
   schedule:
-    - cron: "45 2 * * *" # 08:15 AM IST daily
+    - cron: "17 12 * * *" # 05:47 PM IST, for the next morning
+    - cron: "47 18 * * *" # 12:17 AM IST
+    - cron: "17 0 * * *" # 05:47 AM IST
   workflow_dispatch:
     inputs:
       hadith_text:
@@ -27,6 +31,10 @@ on:
         default: ""
       publish_now:
         description: Upload to Vercel Blob and publish to Instagram/Facebook (false = preview artifact only)
+        type: boolean
+        default: false
+      queue_next:
+        description: Prepare the Reel and queue it for the next 9 AM post (does not post now)
         type: boolean
         default: false
 
@@ -57,7 +65,31 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Plan this run
+        id: plan
+        run: |
+          QUEUE=false
+          if [ "${{ github.event_name }}" = "schedule" ]; then QUEUE=true; fi
+          if [ "${{ inputs.queue_next }}" = "true" ] && [ "${{ inputs.publish_now }}" != "true" ]; then QUEUE=true; fi
+          SKIP=false
+          if [ "$QUEUE" = "true" ]; then
+            # Date of the next 03:30 UTC (09:00 IST) post.
+            REEL_DATE=$(date -u -d '+20 hours 30 minutes' +%F)
+            if [ "${{ github.event_name }}" = "schedule" ]; then
+              ROWS=$(curl -fsS "${SUPABASE_URL}/rest/v1/daily_reels?select=post_date&post_date=eq.${REEL_DATE}" \
+                -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}")
+              if [ "$ROWS" != "[]" ]; then SKIP=true; echo "A Reel is already queued for ${REEL_DATE}."; fi
+            fi
+          else
+            REEL_DATE=$(date -u +%F)
+          fi
+          echo "queue=$QUEUE, date=$REEL_DATE, skip=$SKIP"
+          echo "queue=$QUEUE" >> "$GITHUB_OUTPUT"
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "REEL_DATE=$REEL_DATE" >> "$GITHUB_ENV"
+
       - name: Setup Node.js
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -65,6 +97,7 @@ jobs:
           cache-dependency-path: hadith-reel/package-lock.json
 
       - name: Setup Python
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -72,29 +105,35 @@ jobs:
           cache-dependency-path: hadith-reel/requirements.txt
 
       - name: Install FFmpeg
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install Node dependencies
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         run: npm install --no-audit --no-fund
 
       - name: Ensure Remotion headless browser
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         run: npx remotion browser ensure
 
       - name: Install Python TTS and Whisper dependencies
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         run: pip install -r requirements.txt
 
       - name: Generate narration, timings, and storyboard props
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         env:
           INPUT_TEXT: ${{ inputs.hadith_text }}
           INPUT_REF: ${{ inputs.reference }}
         run: |
-          if [ -n "$INPUT_TEXT" ] && [ -n "$INPUT_REF" ]; then
+          if [ "${{ steps.plan.outputs.queue }}" != "true" ] && [ -n "$INPUT_TEXT" ] && [ -n "$INPUT_REF" ]; then
             python scripts/generate_daily_reel.py --hadith-text "$INPUT_TEXT" --reference "$INPUT_REF"
           else
             python scripts/generate_daily_reel.py
           fi
 
       - name: Render Daily Hadith Reel MP4
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         run: |
           mkdir -p out
           npx remotion render src/index.tsx DailyHadithStoryboard out/daily_hadith.mp4 \
@@ -103,6 +142,7 @@ jobs:
             --pixel-format=yuv420p
 
       - name: Upload preview artifact
+        if: ${{ steps.plan.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: daily-hadith-reel
@@ -112,7 +152,7 @@ jobs:
           retention-days: 7
 
       - name: Upload to Vercel Blob
-        if: ${{ github.event_name == 'schedule' || inputs.publish_now == true }}
+        if: ${{ steps.plan.outputs.skip != 'true' && (steps.plan.outputs.queue == 'true' || inputs.publish_now == true) }}
         id: blob
         run: |
           HADITH_ID=$(node -e 'const p=JSON.parse(require("fs").readFileSync("props.json","utf8")); console.log(p.spec.id);')
@@ -122,8 +162,20 @@ jobs:
           echo "video_url=$VIDEO_URL" >> "$GITHUB_OUTPUT"
           echo "hadith_id=$HADITH_ID" >> "$GITHUB_OUTPUT"
 
+      - name: Queue for the next 9 AM post
+        if: ${{ steps.plan.outputs.skip != 'true' && steps.plan.outputs.queue == 'true' }}
+        run: |
+          PAYLOAD=$(node -e 'console.log(JSON.stringify({ post_date: process.argv[1], hadith_id: Number(process.argv[2]), video_url: process.argv[3] }))' "$REEL_DATE" "${{ steps.blob.outputs.hadith_id }}" "${{ steps.blob.outputs.video_url }}")
+          curl -fsS -X POST "${SUPABASE_URL}/rest/v1/daily_reels?on_conflict=post_date" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: resolution=merge-duplicates" \
+            -d "$PAYLOAD"
+          echo "Queued for ${REEL_DATE}."
+
       - name: Publish via Supabase post-daily-hadith-social
-        if: ${{ github.event_name == 'schedule' || inputs.publish_now == true }}
+        if: ${{ inputs.publish_now == true }}
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |

@@ -36,6 +36,33 @@ async function authorised(req: Request): Promise<boolean> {
   return !error && data === true;
 }
 
+// Meta errors can echo the request URL, so strip tokens before results are stored or returned.
+function redact<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value).replace(/access_token=[^&\s"')\\]+/g, "access_token=[redacted]"));
+}
+
+// The animated Reel that the GitHub workflow prepared ahead of time for this date, if it is still downloadable.
+async function queuedReel(postDate: string): Promise<{ video_url: string; hadith_id: string } | null> {
+  try {
+    const { data, error } = await supabase
+      .from("daily_reels")
+      .select("video_url, hadith_id")
+      .eq("post_date", postDate)
+      .maybeSingle();
+    if (error) console.error("queued reel lookup failed:", error.message);
+    if (!data || !isValidBlobReelUrl(data.video_url)) return null;
+    const head = await fetch(data.video_url, { method: "HEAD" });
+    if (!head.ok) {
+      console.error("queued reel is not downloadable:", head.status);
+      return null;
+    }
+    return { video_url: data.video_url, hadith_id: String(data.hadith_id) };
+  } catch (err) {
+    console.error("queued reel lookup failed:", String(err));
+    return null;
+  }
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -150,16 +177,21 @@ Deno.serve(async (req) => {
       throw new Error("Could not load hadiths: " + (countErr?.message ?? "empty table"));
     }
 
+    const postDate = new Date().toISOString().slice(0, 10);
+    // A video passed in the request wins; otherwise use the one queued for today.
+    const queued = requestedVideoUrl ? null : await queuedReel(postDate);
+    const queuedHadith = queued ? hadiths.find((h) => String(h.id) === queued.hadith_id) : undefined;
+
     const dayOfYear = Math.floor(
       (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000,
     );
     const hadith =
+      queuedHadith ??
       (requestedHadithId
         ? hadiths.find((h) => String(h.id) === requestedHadithId)
         : undefined) ?? hadiths[dayOfYear % hadiths.length];
 
     // Atomic claim: if this insert fails (duplicate key), today's post has already been made/claimed
-    const postDate = new Date().toISOString().slice(0, 10);
     const { error: claimErr } = await supabase
       .from("social_posts_sent")
       .insert({ post_date: postDate, hadith_id: hadith.id });
@@ -170,7 +202,8 @@ Deno.serve(async (req) => {
       );
     }
 
-    let videoUrl = requestedVideoUrl;
+    let videoUrl = requestedVideoUrl ?? (queuedHadith ? queued!.video_url : null);
+    const videoSource = requestedVideoUrl ? "request" : videoUrl ? "queued" : "card";
     if (!videoUrl) {
       // Shared secret for the Vercel reel endpoint (stored in Vault; Vercel holds the same value).
       const { data: internalSecret } = await supabase.rpc("get_internal_secret");
@@ -214,8 +247,16 @@ Deno.serve(async (req) => {
       results.instagram = { error: String(err) };
     }
 
+    const safeResults = redact(results);
+    console.log("posted", videoSource, JSON.stringify(safeResults));
+    const { error: logErr } = await supabase
+      .from("social_posts_sent")
+      .update({ video_source: videoSource, results: safeResults })
+      .eq("post_date", postDate);
+    if (logErr) console.error("could not record post results:", logErr.message);
+
     return new Response(
-      JSON.stringify({ hadith_id: hadith.id, video_url: videoUrl, results }),
+      JSON.stringify({ hadith_id: hadith.id, video_url: videoUrl, video_source: videoSource, results: safeResults }),
       { headers: { "Content-Type": "application/json" } },
     );
   } catch (err) {
