@@ -41,6 +41,38 @@ function redact<T>(value: T): T {
   return JSON.parse(JSON.stringify(value).replace(/access_token=[^&\s"')\\]+/g, "access_token=[redacted]"));
 }
 
+type DailyHadithRow = { id: number; hadith_text: string; reference: string };
+
+async function fetchHadithById(idRaw: string | null): Promise<DailyHadithRow | null> {
+  if (!idRaw || !/^\d+$/.test(idRaw)) return null;
+  const { data, error } = await supabase
+    .from("daily_hadiths")
+    .select("id, hadith_text, reference")
+    .eq("id", Number(idRaw))
+    .maybeSingle();
+  if (error) {
+    console.error("hadith lookup by id failed:", error.message);
+    return null;
+  }
+  return data ?? null;
+}
+
+async function pickDailyHadith(postDate: string): Promise<DailyHadithRow> {
+  const { data, error } = await supabase.rpc("get_daily_hadith", { p_date: postDate });
+  if (error) {
+    throw new Error("get_daily_hadith RPC failed: " + error.message);
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || row.id == null) {
+    throw new Error("get_daily_hadith returned no row for " + postDate);
+  }
+  return {
+    id: Number(row.id),
+    hadith_text: String(row.hadith_text),
+    reference: String(row.reference),
+  };
+}
+
 // The animated Reel that the GitHub workflow prepared ahead of time for this date, if it is still downloadable.
 async function queuedReel(postDate: string): Promise<{ video_url: string; hadith_id: string } | null> {
   try {
@@ -169,27 +201,12 @@ Deno.serve(async (req) => {
       .delete()
       .lt("post_date", new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10));
 
-    const { data: hadiths, error: countErr } = await supabase
-      .from("daily_hadiths")
-      .select("id, hadith_text, reference")
-      .order("id");
-    if (countErr || !hadiths || hadiths.length === 0) {
-      throw new Error("Could not load hadiths: " + (countErr?.message ?? "empty table"));
-    }
-
     const postDate = new Date().toISOString().slice(0, 10);
     // A video passed in the request wins; otherwise use the one queued for today.
     const queued = requestedVideoUrl ? null : await queuedReel(postDate);
-    const queuedHadith = queued ? hadiths.find((h) => String(h.id) === queued.hadith_id) : undefined;
-
-    const dayOfYear = Math.floor(
-      (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000,
-    );
-    const hadith =
-      queuedHadith ??
-      (requestedHadithId
-        ? hadiths.find((h) => String(h.id) === requestedHadithId)
-        : undefined) ?? hadiths[dayOfYear % hadiths.length];
+    const queuedHadith = queued ? await fetchHadithById(queued.hadith_id) : null;
+    const requestedHadith = requestedVideoUrl ? await fetchHadithById(requestedHadithId) : null;
+    const hadith = requestedHadith ?? queuedHadith ?? (await pickDailyHadith(postDate));
 
     // Atomic claim: if this insert fails (duplicate key), today's post has already been made/claimed
     const { error: claimErr } = await supabase

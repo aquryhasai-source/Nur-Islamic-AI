@@ -3,7 +3,7 @@
 Generate daily Hadith storyboard props.json + narration audio for Remotion.
 
 Pipeline:
-1. Load today's Hadith from Supabase `daily_hadiths` (or CLI overrides).
+1. Load today's Hadith from Supabase via `get_daily_hadith` RPC (or CLI overrides).
 2. Generate a concise, non-repetitive 4-act storyboard spec (OpenRouter / Groq / Gemini,
    with deterministic fallback). The Hadith text itself is always preserved verbatim.
 3. Synthesize narration with ElevenLabs (Adam, eleven_turbo_v2_5) after checking
@@ -41,31 +41,34 @@ ARCHETYPES = (
 
 
 def fetch_todays_hadith() -> dict:
-    """Fetch daily_hadiths from Supabase and pick today's entry using dayOfYear % len."""
+    """Fetch today's Hadith atomically via the Supabase get_daily_hadith(p_date) RPC."""
     supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not supabase_url or not service_key:
         raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when no CLI hadith is passed.")
 
-    req = urllib.request.Request(
-        f"{supabase_url}/rest/v1/daily_hadiths?select=id,hadith_text,reference&order=id.asc",
-        headers={
-            "apikey": service_key,
-            "Authorization": f"Bearer {service_key}",
-            "Accept": "application/json",
-        },
-        method="GET",
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        rows = json.loads(resp.read().decode("utf-8"))
-    if not rows:
-        raise RuntimeError("daily_hadiths table returned 0 rows.")
-
     # REEL_DATE is the date the Reel will be posted, which can be tomorrow when it is prepared in advance.
     target = os.environ.get("REEL_DATE", "").strip()
     day = datetime.date.fromisoformat(target) if target else datetime.datetime.now(datetime.timezone.utc).date()
-    day_of_year = day.timetuple().tm_yday
-    chosen = rows[day_of_year % len(rows)]
+
+    payload = json.dumps({"p_date": day.isoformat()}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{supabase_url}/rest/v1/rpc/get_daily_hadith",
+        data=payload,
+        headers={
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        rows = json.loads(resp.read().decode("utf-8"))
+    chosen = rows[0] if isinstance(rows, list) and rows else (None if isinstance(rows, list) else rows)
+    if not chosen or "id" not in chosen:
+        raise RuntimeError("get_daily_hadith RPC returned no rows.")
+
     return {
         "id": str(chosen["id"]),
         "hadith_text": str(chosen["hadith_text"]).strip(),

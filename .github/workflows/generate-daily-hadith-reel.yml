@@ -1,9 +1,9 @@
 # Daily Hadith Storyboard Reel Generator (Option B2)
 #
 # Prepares the Reel ahead of time and queues it in public.daily_reels. It does not post on a schedule:
-# Supabase pg_cron (`post-daily-hadith-social-9am-ist`) posts the queued Reel at 09:00 IST, and falls
-# back to the static card if nothing is queued. GitHub can delay or drop scheduled runs, so there are
-# three chances before each post; later ones do nothing once a Reel is queued.
+# Supabase pg_cron (`generate-daily-hadith-reel`) triggers workflow_dispatch with queue_next=true daily
+# ahead of 03:30 UTC, and `post-daily-hadith-social-9am-ist` posts the queued Reel at 09:00 IST (with
+# static card fallback if nothing is queued). GitHub schedule entries remain as an extra backup.
 #
 # Required GitHub Repository Secrets (only 4 required):
 #   SUPABASE_SERVICE_ROLE_KEY - Service role key for Nur Islamic AI
