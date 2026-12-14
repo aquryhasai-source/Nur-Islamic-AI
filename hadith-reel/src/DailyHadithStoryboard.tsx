@@ -16,6 +16,7 @@ import {
   animSpring,
 } from './storyboardPrimitives';
 import { ArchetypeVisualLayer } from './archetypes';
+import { AdaptiveVisualLayer } from './adaptiveScenes';
 import { DailyHadithProps, HadithStoryboardSpec, WordTiming } from './types';
 
 function buildCaptionPhrases(words: WordTiming[]): {
@@ -88,7 +89,7 @@ const MinimalKineticCaptions: React.FC<{
     <div
       style={{
         position: 'absolute',
-        top: '1445px',
+        top: '1345px',
         left: '80px',
         right: '80px',
         display: 'flex',
@@ -159,13 +160,16 @@ const HadithQuoteScene: React.FC<{
   citationFrame,
   outroStartFrame,
 }) => {
-  const enterStart = Math.max(0, hadithStartFrame - 12);
+  const isColdOpen = spec.adaptive?.format === 'cold_open';
+  const enterStart = isColdOpen ? 0 : Math.max(0, hadithStartFrame - 12);
   if (frame < enterStart || frame > outroStartFrame + 28) return null;
 
-  const fadeIn = interpolate(frame, [enterStart, enterStart + 26], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+  const fadeIn = isColdOpen
+    ? interpolate(frame, [0, 14], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    : interpolate(frame, [enterStart, enterStart + 26], [0, 1], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      });
   const fadeOut = interpolate(
     frame,
     [outroStartFrame - 6, outroStartFrame + 22],
@@ -195,8 +199,27 @@ const HadithQuoteScene: React.FC<{
 
   const tokens = spec.hadithText.split(' ');
   const charLen = spec.hadithText.length;
-  const quoteFontSize = charLen > 240 ? 40 : charLen > 160 ? 46 : charLen > 110 ? 52 : 56;
+  const arabic = spec.adaptive?.arabicExcerpt;
+  const quoteFontSize =
+    charLen > 220
+      ? 40
+      : charLen > 160
+        ? arabic
+          ? 42
+          : 46
+        : charLen > 110
+          ? arabic
+            ? 48
+            : 52
+          : arabic
+            ? 52
+            : 56;
   const spanFrames = Math.max(30, hadithEndFrame - hadithStartFrame);
+  const goldList =
+    spec.adaptive?.goldWords && spec.adaptive.goldWords.length > 0
+      ? spec.adaptive.goldWords
+      : spec.emphasisWords;
+  const blueList = spec.adaptive?.blueWords ?? [];
 
   return (
     <div
@@ -209,7 +232,7 @@ const HadithQuoteScene: React.FC<{
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '210px 88px 230px',
+        padding: isColdOpen ? '360px 88px 340px' : '220px 88px 330px',
         textAlign: 'center',
       }}
     >
@@ -221,7 +244,7 @@ const HadithQuoteScene: React.FC<{
           letterSpacing: '0.28em',
           color: NUR_THEME.gold,
           textTransform: 'uppercase',
-          marginBottom: '22px',
+          marginBottom: '20px',
           transform: `translateY(${interpolate(crestSpring, [0, 1], [16, 0])}px)`,
         }}
       >
@@ -235,7 +258,7 @@ const HadithQuoteScene: React.FC<{
         fill="none"
         style={{
           stroke: NUR_THEME.gold,
-          marginBottom: '42px',
+          marginBottom: arabic ? '28px' : '38px',
           transform: `scaleX(${dividerScale})`,
         }}
         strokeWidth="1.3"
@@ -249,6 +272,23 @@ const HadithQuoteScene: React.FC<{
         <path d="M160 9H196" opacity=".55" />
         <path d="M196 9H234" opacity=".28" />
       </svg>
+
+      {arabic && (
+        <div
+          dir="rtl"
+          style={{
+            fontFamily: "'Amiri', Georgia, serif",
+            fontSize: '36px',
+            lineHeight: 1.55,
+            color: 'rgba(251, 233, 176, 0.86)',
+            maxWidth: '860px',
+            marginBottom: '26px',
+            textShadow: '0 4px 20px rgba(0,0,0,0.65)',
+          }}
+        >
+          {arabic}
+        </div>
+      )}
 
       <div
         style={{
@@ -264,9 +304,12 @@ const HadithQuoteScene: React.FC<{
         <span style={{ color: NUR_THEME.gold, marginRight: '8px' }}>“</span>
         {tokens.map((tok, i) => {
           const clean = tok.toLowerCase().replace(/[^a-z0-9]/g, '');
-          const isEmph = spec.emphasisWords.some(
+          const isBlue = blueList.some(
             (e) => clean === e.toLowerCase().replace(/[^a-z0-9]/g, ''),
           );
+          const isGold =
+            !isBlue &&
+            goldList.some((e) => clean === e.toLowerCase().replace(/[^a-z0-9]/g, ''));
           const wordStart = hadithStartFrame + (i / Math.max(1, tokens.length)) * spanFrames;
           const wordOp = interpolate(frame, [wordStart, wordStart + 12], [0.22, 1], {
             extrapolateLeft: 'clamp',
@@ -277,10 +320,16 @@ const HadithQuoteScene: React.FC<{
               key={i}
               style={{
                 opacity: wordOp,
-                color: isEmph ? NUR_THEME.goldLight : NUR_THEME.ivory,
-                textShadow: isEmph
-                  ? '0 0 28px rgba(228, 193, 115, 0.5)'
-                  : undefined,
+                color: isBlue
+                  ? NUR_THEME.slateBlue
+                  : isGold
+                    ? NUR_THEME.goldLight
+                    : NUR_THEME.ivory,
+                textShadow: isBlue
+                  ? '0 0 24px rgba(127, 168, 214, 0.48)'
+                  : isGold
+                    ? '0 0 28px rgba(228, 193, 115, 0.5)'
+                    : undefined,
               }}
             >
               {tok}{' '}
@@ -367,32 +416,57 @@ const NurDefaultOutro: React.FC<{
       />
       <div
         style={{
-          position: 'absolute',
-          width: '360px',
-          height: '360px',
-          borderRadius: '50%',
-          border: `1.5px solid rgba(228, 193, 115, 0.35)`,
-          transform: `scale(${interpolate(iconSpring, [0, 1], [0.75, 1.15])}) rotate(${frame * 0.25}deg)`,
-          opacity: 0.45,
-          pointerEvents: 'none',
-        }}
-      />
-      <div
-        style={{
+          position: 'relative',
           width: '188px',
           height: '188px',
-          borderRadius: '48px',
-          overflow: 'hidden',
-          border: `2px solid ${NUR_THEME.gold}`,
-          boxShadow: `0 28px 75px rgba(0, 0, 0, 0.85), 0 0 46px ${NUR_THEME.goldGlow}`,
-          marginBottom: '28px',
-          transform: `scale(${iconSpring})`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginBottom: '34px',
         }}
       >
-        <Img
-          src={staticFile('icon-512.png')}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-        />
+        <svg
+          width="330"
+          height="330"
+          viewBox="-165 -165 330 330"
+          style={{
+            position: 'absolute',
+            transform: `scale(${interpolate(iconSpring, [0, 1], [0.75, 1.08])}) rotate(${frame * 0.22}deg)`,
+            opacity: 0.42,
+            pointerEvents: 'none',
+          }}
+        >
+          <rect x="-105" y="-105" width="210" height="210" fill="none" stroke={NUR_THEME.gold} strokeWidth="1.5" />
+          <rect
+            x="-105"
+            y="-105"
+            width="210"
+            height="210"
+            fill="none"
+            stroke={NUR_THEME.gold}
+            strokeWidth="1.5"
+            transform="rotate(45)"
+          />
+          <circle cx="0" cy="0" r="148" fill="none" stroke={NUR_THEME.emerald} strokeWidth="1.1" opacity="0.65" />
+        </svg>
+        <div
+          style={{
+            width: '188px',
+            height: '188px',
+            borderRadius: '48px',
+            overflow: 'hidden',
+            border: `2px solid ${NUR_THEME.gold}`,
+            boxShadow: `0 28px 75px rgba(0, 0, 0, 0.85), 0 0 46px ${NUR_THEME.goldGlow}`,
+            transform: `scale(${iconSpring})`,
+            position: 'relative',
+            zIndex: 2,
+          }}
+        >
+          <Img
+            src={staticFile('icon-512.png')}
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        </div>
       </div>
 
       <NurAnimatedWordmark frame={frame} startFrame={outroStartFrame + 6} size={130} />
@@ -451,14 +525,68 @@ const NurDefaultOutro: React.FC<{
   );
 };
 
+export const TopBeatStepper: React.FC<{
+  frame: number;
+  timings: DailyHadithProps['timings'];
+  isColdOpen: boolean;
+}> = ({ frame, timings, isColdOpen }) => {
+  if (frame >= timings.outroStartFrame) return null;
+  const beats = isColdOpen
+    ? [0, timings.hadithEndFrame]
+    : [0, timings.hookEndFrame, timings.hadithStartFrame, timings.hadithEndFrame];
+  let active = 0;
+  for (let i = 0; i < beats.length; i++) {
+    if (frame >= beats[i]) active = i;
+  }
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        top: '148px',
+        left: 0,
+        right: 0,
+        display: 'flex',
+        justifyContent: 'center',
+        gap: '12px',
+        zIndex: 70,
+        pointerEvents: 'none',
+      }}
+    >
+      {beats.map((_, i) => {
+        const isCurrent = i === active;
+        const isDone = i < active;
+        return (
+          <div
+            key={i}
+            style={{
+              width: isCurrent ? '28px' : '9px',
+              height: '9px',
+              borderRadius: '999px',
+              background: isCurrent
+                ? NUR_THEME.goldLight
+                : isDone
+                  ? NUR_THEME.gold
+                  : 'rgba(243, 241, 230, 0.22)',
+              boxShadow: isCurrent ? `0 0 12px ${NUR_THEME.goldGlow}` : undefined,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
 export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
   spec,
   timings,
   words,
   audioPath,
+  audioEnergy,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const energy = audioEnergy?.[Math.min(frame, Math.max(0, (audioEnergy?.length ?? 1) - 1))] ?? 0.35;
 
   const ambientFade = interpolate(
     frame,
@@ -477,7 +605,7 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
     >
       <style>
         {`
-          @import url('https://fonts.googleapis.com/css2?family=Cormorant+Upright:wght@600;700&family=Nunito:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
+          @import url('https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cormorant+Upright:wght@600;700&family=Nunito:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
         `}
       </style>
 
@@ -486,13 +614,32 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
       <Audio src={staticFile('audio/ocean-waves.mp3')} volume={0.14 * ambientFade} loop />
       <Audio src={staticFile('audio/thunder.mp3')} volume={0.09 * ambientFade} loop />
 
-      <Sequence from={Math.max(10, timings.hookEndFrame + 30)} durationInFrames={60}>
+      <Sequence
+        from={spec.adaptive?.format === 'cold_open' ? 2 : Math.max(10, timings.hookEndFrame + 30)}
+        durationInFrames={60}
+      >
         <Audio src={staticFile('audio/sfx_sub_bass.wav')} volume={0.3} />
       </Sequence>
 
       <NurAmbientBackdrop frame={frame} totalFrames={timings.totalFrames} />
 
-      <ArchetypeVisualLayer frame={frame} spec={spec} timings={timings} />
+      <TopBeatStepper
+        frame={frame}
+        timings={timings}
+        isColdOpen={spec.adaptive?.format === 'cold_open'}
+      />
+
+      {spec.adaptive ? (
+        <AdaptiveVisualLayer
+          frame={frame}
+          fps={fps}
+          spec={spec}
+          timings={timings}
+          energy={energy}
+        />
+      ) : (
+        <ArchetypeVisualLayer frame={frame} spec={spec} timings={timings} />
+      )}
 
       <HadithQuoteScene
         frame={frame}
