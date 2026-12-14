@@ -309,8 +309,8 @@ def heuristic_storyboard(
         false_label = "TOO SMALL TO MATTER"
         truth_label = "ENDLESS BARAKAH"
         counter_unit = None
-        gold_words = ["charitable", "mercy", "merciful", "reward", "sadaqa", "needs"]
-        blue_words = ["oppress", "withhold", "miser"]
+        gold_words = ["charity", "give", "charitable", "mercy", "merciful", "reward", "sadaqa", "needs"]
+        blue_words = ["oppress", "withhold", "reluctantly", "limited", "miser"]
 
     elif any(k in lower for k in ("ramadan", "qadr", "fasts", "fasting", "sincere", "intentions", "prayer", "mosque")):
         fmt = "constellation_zoom"
@@ -420,6 +420,10 @@ def heuristic_storyboard(
         gold_words = fallback_emph
         blue_words = []
 
+    hadith_word_set = {w.lower() for w in words_clean if w}
+    gold_matched = [w for w in gold_words if w.lower() in hadith_word_set] or fallback_emph
+    blue_matched = [w for w in blue_words if w.lower() in hadith_word_set]
+
     adaptive = {
         "format": fmt,
         "visualModule": visual,
@@ -430,8 +434,8 @@ def heuristic_storyboard(
         "counterValue": num_count if visual == "radial_counter" else (7580 if visual == "constellation_scan" else None),
         "counterUnit": counter_unit,
         "items": num_items if num_items else None,
-        "goldWords": gold_words[:4],
-        "blueWords": blue_words[:3],
+        "goldWords": gold_matched[:4],
+        "blueWords": blue_matched[:3],
     }
 
     return {
@@ -442,7 +446,7 @@ def heuristic_storyboard(
         "dismissTags": dismiss_tags[:2],
         "coreLeftTag": core_left,
         "coreRightTag": core_right,
-        "emphasisWords": gold_words[:2] or fallback_emph,
+        "emphasisWords": gold_matched[:2] or fallback_emph,
         "hookLine": hook_line,
         "pivotLine": pivot_line,
         "takeawayLine": takeaway,
