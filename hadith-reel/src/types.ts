@@ -23,9 +23,11 @@ export type VisualModule =
   | 'isnad_beam';
 
 export type ClauseVisualType =
+  | 'rizq_vortex'
   | 'open_flow'
   | 'measure_cap'
   | 'lock_mirror'
+  | 'arch_unlock'
   | 'strike_myth'
   | 'truth_rise'
   | 'number_node'
@@ -42,15 +44,31 @@ export interface BreakdownClause {
   endFrame: number;
 }
 
+export interface SimplyBeat {
+  text: string;
+  label: string;
+  visual: ClauseVisualType;
+  tone: 'gold' | 'blue' | 'emerald';
+  highlightWords?: string[];
+  startFrame: number;
+  endFrame: number;
+}
+
 export interface HadithBreakdownPlan {
   partNumber: number;
   seriesTitle: string;
   hookSubtitle: string;
+  hookHeadline?: string;
+  hookVisual?: ClauseVisualType;
+  pivotTag?: string;
   chapterLabel?: string;
   arabicExcerpt?: string;
   introEndFrame: number;
   summaryStartFrame: number;
+  simplyStartFrame?: number;
+  followTag?: string;
   clauses: BreakdownClause[];
+  simplyBeats?: SimplyBeat[];
   goldWords?: string[];
   blueWords?: string[];
 }

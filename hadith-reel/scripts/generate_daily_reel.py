@@ -66,9 +66,11 @@ VISUAL_MODULES = (
 )
 
 CLAUSE_VISUALS = (
+    "rizq_vortex",
     "open_flow",
     "measure_cap",
     "lock_mirror",
+    "arch_unlock",
     "strike_myth",
     "truth_rise",
     "number_node",
@@ -341,6 +343,136 @@ def _build_hook_subtitle(hadith_text: str) -> str:
     return snippet.title() if len(snippet) <= 34 else " ".join(words[:4]).title()
 
 
+def _build_episode_narrative(hadith_text: str, part_number: int, hook_subtitle: str) -> dict:
+    """
+    Build a 3-act Hadith Breakdown narrative:
+      Act 1 (Hook): Relatable insight around the Hadith's theme.
+      Act 2 (Quote): "Our Prophet, peace be upon him, once said:" + verbatim Hadith.
+      Act 3 ("To say it simply..."): Clear everyday breakdown synced to visuals + Follow cue.
+    """
+    low = hadith_text.lower()
+    next_part = part_number + 1
+
+    if "charity" in low and "withhold" in low:
+        hook_tag = "RIZQ & GENEROSITY"
+        hook_headline = "Rizq is relative. The more you give, the more you get."
+        hook_visual = "rizq_vortex"
+        simply_beats = [
+            {
+                "text": "Open hands invite open doors.",
+                "label": "OPEN DOORS",
+                "visual": "arch_unlock",
+                "tone": "gold",
+                "highlightWords": ["Open", "hands", "doors"],
+            },
+            {
+                "text": "Hold back out of fear, and you limit your own flow.",
+                "label": "HOLDING BACK",
+                "visual": "lock_mirror",
+                "tone": "blue",
+                "highlightWords": ["fear", "limit", "flow"],
+            },
+            {
+                "text": "Give freely, and trust the One who never runs out.",
+                "label": "ENDLESS SOURCE",
+                "visual": "truth_rise",
+                "tone": "emerald",
+                "highlightWords": ["freely", "trust", "never"],
+            },
+        ]
+    elif "controls himself" in low and "anger" in low:
+        hook_tag = "SELF-MASTERY"
+        hook_headline = "Real power isn't loud. It is what you hold back."
+        hook_visual = "strike_myth"
+        simply_beats = [
+            {
+                "text": "Anyone can react when provoked.",
+                "label": "THE IMPULSE",
+                "visual": "strike_myth",
+                "tone": "blue",
+                "highlightWords": ["react", "provoked"],
+            },
+            {
+                "text": "Mastery is pausing before anger takes the wheel.",
+                "label": "TRUE STRENGTH",
+                "visual": "arch_unlock",
+                "tone": "gold",
+                "highlightWords": ["Mastery", "pausing", "anger"],
+            },
+        ]
+    elif "health" in low and "free time" in low:
+        hook_tag = "QUIET BLESSINGS"
+        hook_headline = "Most gifts are only seen after they slip away."
+        hook_visual = "number_node"
+        simply_beats = [
+            {
+                "text": "Two quiet assets carry your entire life.",
+                "label": "HEALTH & TIME",
+                "visual": "arch_unlock",
+                "tone": "gold",
+                "highlightWords": ["Two", "quiet", "assets"],
+            },
+            {
+                "text": "Use both today before tomorrow closes the window.",
+                "label": "ACT WHILE YOU CAN",
+                "visual": "truth_rise",
+                "tone": "emerald",
+                "highlightWords": ["today", "window"],
+            },
+        ]
+    elif "wealth" in low and "sufficiency" in low:
+        hook_tag = "INNER RICHNESS"
+        hook_headline = "You can own everything and still feel empty."
+        hook_visual = "rizq_vortex"
+        simply_beats = [
+            {
+                "text": "Real wealth lives inside a grateful heart.",
+                "label": "THE RICH SOUL",
+                "visual": "arch_unlock",
+                "tone": "gold",
+                "highlightWords": ["wealth", "grateful", "heart"],
+            },
+            {
+                "text": "No possession can satisfy a heart that forgets content.",
+                "label": "INNER PEACE",
+                "visual": "truth_rise",
+                "tone": "emerald",
+                "highlightWords": ["satisfy", "content"],
+            },
+        ]
+    else:
+        hook_tag = hook_subtitle.upper()[:28]
+        hook_headline = f"A timeless lesson in four seconds: {hook_subtitle}."
+        hook_visual = "rizq_vortex"
+        simply_beats = [
+            {
+                "text": "Small sincere choices reshape everything ahead of you.",
+                "label": "DAILY PRACTICE",
+                "visual": "arch_unlock",
+                "tone": "gold",
+                "highlightWords": ["sincere", "choices"],
+            },
+            {
+                "text": "Carry this Prophetic guidance into your day.",
+                "label": "LIVE THE SUNNAH",
+                "visual": "truth_rise",
+                "tone": "emerald",
+                "highlightWords": ["Prophetic", "guidance", "day"],
+            },
+        ]
+
+    simply_spoken = "To say it simply: " + " ".join(b["text"] for b in simply_beats)
+    return {
+        "hookTag": hook_tag,
+        "hookHeadline": hook_headline,
+        "hookVisual": hook_visual,
+        "hookLine": hook_headline,
+        "pivotLine": "Our Prophet, peace be upon him, once said:",
+        "simplyBeats": simply_beats,
+        "takeawayLine": f"{simply_spoken} Follow for Part {next_part}.",
+    }
+
+
 def deterministic_breakdown(
     hadith_text: str,
     reference: str,
@@ -348,11 +480,12 @@ def deterministic_breakdown(
     part_number: int,
     context: dict | None = None,
 ) -> dict:
-    """Build deterministic clause-by-clause Hadith Breakdown storyboard."""
+    """Build deterministic 3-act Hadith Breakdown storyboard."""
     ctx = context or {}
     raw_clauses = split_hadith_clauses(hadith_text)
     clauses = [_classify_clause(c, i) for i, c in enumerate(raw_clauses)]
     hook_subtitle = _build_hook_subtitle(hadith_text)
+    narrative = _build_episode_narrative(hadith_text, part_number, hook_subtitle)
 
     gold_words: list[str] = []
     blue_words: list[str] = []
@@ -361,10 +494,6 @@ def deterministic_breakdown(
             blue_words.extend(cl["highlightWords"])
         else:
             gold_words.extend(cl["highlightWords"])
-
-    hook_line = f"Hadith Breakdown, Part {part_number}: {hook_subtitle}."
-    pivot_line = "The Prophet said:"
-    takeaway_line = f"Follow for Part {part_number + 1}."
 
     return {
         "id": hadith_id,
@@ -376,16 +505,21 @@ def deterministic_breakdown(
         "coreLeftTag": clauses[0]["label"],
         "coreRightTag": clauses[-1]["label"],
         "emphasisWords": (gold_words or blue_words or ["Allah"])[:2],
-        "hookLine": hook_line,
-        "pivotLine": pivot_line,
-        "takeawayLine": takeaway_line,
+        "hookLine": narrative["hookLine"],
+        "pivotLine": narrative["pivotLine"],
+        "takeawayLine": narrative["takeawayLine"],
         "breakdown": {
             "partNumber": part_number,
             "seriesTitle": "HADITH BREAKDOWN",
-            "hookSubtitle": hook_subtitle,
+            "hookSubtitle": narrative["hookTag"],
+            "hookHeadline": narrative["hookHeadline"],
+            "hookVisual": narrative["hookVisual"],
+            "pivotTag": "Our Prophet ﷺ once said",
             "chapterLabel": ctx.get("chapterLabel"),
             "arabicExcerpt": ctx.get("arabicExcerpt"),
             "clauses": clauses,
+            "simplyBeats": narrative["simplyBeats"],
+            "followTag": f"FOLLOW FOR PART {part_number + 1:02d} • {reference.upper()}",
             "goldWords": list(dict.fromkeys(gold_words))[:5],
             "blueWords": list(dict.fromkeys(blue_words))[:4],
         },
@@ -414,21 +548,27 @@ def generate_breakdown_via_llm(
     else:
         return None
 
-    prompt = f"""Plan a tight, viral "Hadith Breakdown Series (Part {part_number})" Instagram Reel for this authentic Hadith:
+    prompt = f"""Plan a tight, cinematic 3-act "Hadith Breakdown Series (Part {part_number})" Instagram Reel for this authentic Hadith:
 Hadith: "{hadith_text}"
 Reference: "{reference}"
 
-CRITICAL RULES:
-1. hookSubtitle: 3-6 words specific to THIS Hadith's tension/insight (Title Case, no generic "every day" filler).
-2. clauses: Split the Hadith into 1-3 contiguous verbatim parts. Concatenating clauses[].text with single spaces MUST equal the EXACT Hadith text above without altering, adding, or dropping a single word or punctuation mark.
-3. For each clause pick:
-   - label: 2-3 uppercase words describing the visual state (e.g. "GIVE FREELY", "LIMITED RETURN", "WITHHOLD & LOSS")
-   - visual: one of {list(CLAUSE_VISUALS)}
-   - tone: "gold" | "blue" | "emerald" ("blue" for warnings/misconceptions/losses, "gold"/"emerald" for truth/mercy/action)
-   - highlightWords: 1-3 exact words inside that clause's text.
+ACT 1 (Hook): Relatable 1-sentence insight (8-12 words) that connects the Hadith's theme to everyday life (e.g. "Rizq is relative. The more you give, the more you get.").
+ACT 2 (Verbatim Hadith): Split the Hadith into 1-3 contiguous verbatim parts. Concatenating clauses[].text with single spaces MUST equal the EXACT Hadith text above without altering, adding, or dropping a single word or punctuation mark.
+ACT 3 ("To say it simply..."): 2-3 punchy everyday breakdown sentences explaining ONLY what this Hadith literally teaches (zero extra fabricated rulings), each under 13 words.
+
+For every clause and simplyBeat pick:
+  - label: 2-3 uppercase words
+  - visual: one of {list(CLAUSE_VISUALS)}
+  - tone: "gold" | "blue" | "emerald"
+  - highlightWords: 1-3 exact words inside that sentence.
 
 Return ONLY valid JSON:
-{{ "hookSubtitle": "...", "clauses": [ {{ "text": "...", "label": "...", "visual": "...", "tone": "...", "highlightWords": ["..."] }} ] }}"""
+{{
+  "hookTag": "2-3 UPPERCASE WORDS",
+  "hookHeadline": "...",
+  "clauses": [ {{ "text": "...", "label": "...", "visual": "...", "tone": "...", "highlightWords": ["..."] }} ],
+  "simplyBeats": [ {{ "text": "...", "label": "...", "visual": "...", "tone": "...", "highlightWords": ["..."] }} ]
+}}"""
 
     body = json.dumps({
         "model": model,
@@ -480,7 +620,27 @@ Return ONLY valid JSON:
             else:
                 gold_words.extend(hw)
 
-        hook_subtitle = str(parsed.get("hookSubtitle") or _build_hook_subtitle(hadith_text)).strip()[:48]
+        hook_tag = str(parsed.get("hookTag") or _build_hook_subtitle(hadith_text)).strip().upper()[:32]
+        hook_headline = str(parsed.get("hookHeadline") or _build_hook_subtitle(hadith_text)).strip()
+        raw_simply = parsed.get("simplyBeats")
+        fallback_narr = _build_episode_narrative(hadith_text, part_number, _build_hook_subtitle(hadith_text))
+        if isinstance(raw_simply, list) and 1 <= len(raw_simply) <= 3:
+            simply_beats = []
+            for sb_item in raw_simply:
+                vis = sb_item.get("visual") if sb_item.get("visual") in CLAUSE_VISUALS else "arch_unlock"
+                tone = sb_item.get("tone") if sb_item.get("tone") in ("gold", "blue", "emerald") else "gold"
+                simply_beats.append({
+                    "text": str(sb_item.get("text") or "").strip(),
+                    "label": str(sb_item.get("label") or "KEY INSIGHT").upper()[:28],
+                    "visual": vis,
+                    "tone": tone,
+                    "highlightWords": [str(w) for w in (sb_item.get("highlightWords") or [])[:3]],
+                })
+            simply_beats = [b for b in simply_beats if b["text"]] or fallback_narr["simplyBeats"]
+        else:
+            simply_beats = fallback_narr["simplyBeats"]
+
+        simply_spoken = "To say it simply: " + " ".join(b["text"] for b in simply_beats)
         ctx = context or {}
         return {
             "id": hadith_id,
@@ -492,16 +652,21 @@ Return ONLY valid JSON:
             "coreLeftTag": cleaned_clauses[0]["label"],
             "coreRightTag": cleaned_clauses[-1]["label"],
             "emphasisWords": (gold_words or blue_words or ["Allah"])[:2],
-            "hookLine": f"Hadith Breakdown, Part {part_number}: {hook_subtitle}.",
-            "pivotLine": "The Prophet said:",
-            "takeawayLine": f"Follow for Part {part_number + 1}.",
+            "hookLine": hook_headline,
+            "pivotLine": "Our Prophet, peace be upon him, once said:",
+            "takeawayLine": f"{simply_spoken} Follow for Part {part_number + 1}.",
             "breakdown": {
                 "partNumber": part_number,
                 "seriesTitle": "HADITH BREAKDOWN",
-                "hookSubtitle": hook_subtitle,
+                "hookSubtitle": hook_tag,
+                "hookHeadline": hook_headline,
+                "hookVisual": "rizq_vortex",
+                "pivotTag": "Our Prophet ﷺ once said",
                 "chapterLabel": ctx.get("chapterLabel"),
                 "arabicExcerpt": ctx.get("arabicExcerpt"),
                 "clauses": cleaned_clauses,
+                "simplyBeats": simply_beats,
+                "followTag": f"FOLLOW FOR PART {part_number + 1:02d} • {reference.upper()}",
                 "goldWords": list(dict.fromkeys(gold_words))[:5],
                 "blueWords": list(dict.fromkeys(blue_words))[:4],
             },
@@ -704,6 +869,8 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
             w["word"] = "Prophet" + (w["word"][-1] if w["word"][-1] in ".,!?" else "")
         elif clean in ("haddeth", "hadess", "hadeeth"):
             w["word"] = "Hadith" + (w["word"][-1] if w["word"][-1] in ".,!?" else "")
+        elif clean in ("risk", "rizz", "rizk", "risque", "rizq"):
+            w["word"] = "Rizq" + (w["word"][-1] if w["word"][-1] in ".,!?" else "")
         elif clean == "cost" and "costs" in sb["hookLine"].lower():
             w["word"] = "costs"
 
@@ -713,39 +880,38 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
     hook_tokens = sb["hookLine"].split()
     pivot_tokens = sb["pivotLine"].split()
     hadith_tokens = hadith["hadith_text"].split()
-    takeaway_tokens = sb["takeawayLine"].split()
 
     idx, hook_end = find_phrase_frame(
         words,
         pivot_tokens[:2],
         min(len(words) - 1, max(0, len(hook_tokens) - 3)),
-        int(total_audio_frames * 0.20),
+        int(total_audio_frames * 0.16),
     )
     idx2, hadith_start = find_phrase_frame(
         words,
         hadith_tokens[:3],
-        min(len(words) - 1, idx + len(pivot_tokens)),
-        int(total_audio_frames * 0.28),
+        min(len(words) - 1, idx + max(2, len(pivot_tokens) - 2)),
+        int(total_audio_frames * 0.25),
     )
     idx3, hadith_end = find_phrase_frame(
         words,
         hadith_tokens[-3:],
         min(len(words) - 1, idx2 + max(1, len(hadith_tokens) - 3)),
-        int(total_audio_frames * 0.84),
+        int(total_audio_frames * 0.62),
     )
-    takeaway_idx, takeaway_start = find_phrase_frame(
+    simply_idx, simply_start = find_phrase_frame(
         words,
-        takeaway_tokens[:2],
+        ["to", "say", "it"],
         min(len(words) - 1, idx3 + 1),
         min(total_audio_frames, hadith_end + 16),
     )
     hadith_finish_frame = (
-        words[takeaway_idx - 1]["end_frame"]
-        if takeaway_idx > idx3 and takeaway_idx - 1 < len(words)
+        words[simply_idx - 1]["end_frame"]
+        if simply_idx > idx3 and simply_idx - 1 < len(words)
         else hadith_end + 14
     )
 
-    # Align each breakdown clause to its exact spoken start/end frames
+    # Align each breakdown clause inside Act 2
     breakdown = sb["breakdown"]
     clauses = breakdown["clauses"]
     cursor = idx2
@@ -764,16 +930,56 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
             cl["startFrame"] = sf
     for i in range(len(clauses) - 1):
         clauses[i]["endFrame"] = max(clauses[i]["startFrame"] + 15, clauses[i + 1]["startFrame"] - 1)
-    clauses[-1]["endFrame"] = max(clauses[-1]["startFrame"] + 20, hadith_finish_frame + 2)
+    clauses[-1]["endFrame"] = max(clauses[-1]["startFrame"] + 20, hadith_finish_frame + 1)
 
-    intro_end = max(25, hadith_start - 2)
-    summary_start = max(clauses[-1]["endFrame"] + 3, takeaway_start - 8)
-    # Give viewers at least ~2.5s to read the full Arabic + English Hadith card before Outro
-    outro_start = max(audio_end_frame + 16, summary_start + 75)
+    # Align Act 3 ("To say it simply...") beats directly to Whisper words
+    simply_beats = breakdown.get("simplyBeats") or []
+    follow_idx, follow_start = find_phrase_frame(
+        words,
+        ["follow", "for", "part"],
+        min(len(words) - 1, simply_idx + 4),
+        max(simply_start + 30, audio_end_frame - 25),
+    )
+    sb_cursor = simply_idx
+    for i, beat in enumerate(simply_beats):
+        b_words = beat["text"].split()
+        if i == 0:
+            next_idx, sf = find_phrase_frame(
+                words,
+                b_words[:2],
+                simply_idx,
+                simply_start + 18,
+            )
+            sb_cursor = max(simply_idx, next_idx)
+            beat["startFrame"] = simply_start
+        else:
+            next_idx, sf = find_phrase_frame(
+                words,
+                b_words[:3],
+                sb_cursor,
+                simply_start + round((i / max(1, len(simply_beats))) * max(30, follow_start - simply_start)),
+            )
+            sb_cursor = max(sb_cursor, next_idx)
+            beat["startFrame"] = sf
+    for i in range(len(simply_beats) - 1):
+        simply_beats[i]["endFrame"] = max(
+            simply_beats[i]["startFrame"] + 16,
+            simply_beats[i + 1]["startFrame"] - 1,
+        )
+    if simply_beats:
+        simply_beats[-1]["endFrame"] = max(
+            simply_beats[-1]["startFrame"] + 24,
+            audio_end_frame + 12,
+        )
+
+    intro_end = max(25, hook_end - 2)
+    summary_start = max(clauses[-1]["endFrame"] + 2, simply_start - 2)
+    outro_start = max(audio_end_frame + 16, summary_start + 90)
     total_frames = outro_start + OUTRO_FRAMES
 
     breakdown["introEndFrame"] = intro_end
     breakdown["summaryStartFrame"] = summary_start
+    breakdown["simplyStartFrame"] = simply_start
 
     audio_energy = extract_audio_energy(mp3_path, total_frames)
 

@@ -18,6 +18,7 @@ import {
 import { ArchetypeVisualLayer } from './archetypes';
 import { AdaptiveVisualLayer } from './adaptiveScenes';
 import { HadithBreakdownView } from './breakdownScene';
+import { CinematicAtmosphere } from './cinematicPhysics';
 import { DailyHadithProps, HadithStoryboardSpec, WordTiming } from './types';
 
 function buildCaptionPhrases(words: WordTiming[]): {
@@ -630,10 +631,41 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
         }
         durationInFrames={60}
       >
-        <Audio src={staticFile('audio/sfx_sub_bass.wav')} volume={0.3} />
+        <Audio src={staticFile('audio/sfx_sub_bass.wav')} volume={0.28} />
       </Sequence>
 
-      <NurAmbientBackdrop frame={frame} totalFrames={timings.totalFrames} />
+      {spec.breakdown?.simplyStartFrame && (
+        <>
+          <Sequence
+            from={Math.max(4, timings.hadithStartFrame - 10)}
+            durationInFrames={25}
+          >
+            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.24} />
+          </Sequence>
+          <Sequence
+            from={Math.max(8, spec.breakdown.simplyStartFrame - 8)}
+            durationInFrames={25}
+          >
+            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.24} />
+          </Sequence>
+          <Sequence
+            from={Math.max(10, spec.breakdown.simplyStartFrame + 10)}
+            durationInFrames={42}
+          >
+            <Audio src={staticFile('audio/sfx_shimmer_open.wav')} volume={0.22} />
+          </Sequence>
+        </>
+      )}
+
+      {spec.breakdown ? (
+        <CinematicAtmosphere
+          frame={frame}
+          totalFrames={timings.totalFrames}
+          energy={energy}
+        />
+      ) : (
+        <NurAmbientBackdrop frame={frame} totalFrames={timings.totalFrames} />
+      )}
 
       <TopBeatStepper
         frame={frame}
@@ -644,7 +676,7 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
             ? [
                 0,
                 ...spec.breakdown.clauses.map((c) => c.startFrame),
-                spec.breakdown.summaryStartFrame,
+                spec.breakdown.simplyStartFrame ?? spec.breakdown.summaryStartFrame,
               ]
             : undefined
         }
@@ -698,7 +730,9 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
         outroStartFrame={timings.outroStartFrame}
         hideBetween={
           spec.breakdown
-            ? [spec.breakdown.introEndFrame - 2, spec.breakdown.summaryStartFrame + 8]
+            ? spec.breakdown.simplyBeats && spec.breakdown.simplyBeats.length > 0
+              ? [0, timings.outroStartFrame + 10]
+              : [spec.breakdown.introEndFrame - 2, spec.breakdown.summaryStartFrame + 8]
             : undefined
         }
       />
