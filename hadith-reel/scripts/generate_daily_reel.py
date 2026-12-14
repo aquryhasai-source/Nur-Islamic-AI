@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-Generate daily Hadith storyboard props.json + narration audio for Remotion.
+Generate daily Hadith Breakdown Series props.json + narration audio for Remotion.
 
 Pipeline:
 1. Load today's Hadith from Supabase via `get_daily_hadith` RPC (or CLI overrides),
-   and optionally enrich with Arabic matn + chapter title from `islamic_texts`.
-2. Build an adaptive, Hadith-specific storyboard spec (OpenRouter / Groq LLM with
-   rich deterministic fallback) across 4 narrative formats and 9 visual modules.
-   The English Hadith text is always preserved verbatim.
-3. Synthesize narration with ElevenLabs (checking remaining credits) and auto-fall
-   back to edge-tts when credits expire or fail.
-4. Extract word-level frame timings via faster-whisper and per-frame vocal RMS energy
-   via FFmpeg, then emit props.json.
+   fetch its series Part number from `daily_hadith_picks`, and optionally enrich
+   with Arabic matn + chapter title from `islamic_texts`.
+2. Split the verbatim Hadith into 2-3 visual breakdown clauses (via OpenRouter / Groq
+   LLM with strict verbatim validation, or deterministic clause splitting).
+3. Synthesize tight episodic narration ("Hadith Breakdown, Part N...") with ElevenLabs
+   and automatic edge-tts fallback.
+4. Extract word-level timestamps via faster-whisper + vocal RMS energy via FFmpeg,
+   aligning each visual clause beat to the exact spoken words.
 """
 
 import argparse
@@ -30,12 +30,13 @@ import edge_tts
 from faster_whisper import WhisperModel
 
 FPS = 30
-OUTRO_FRAMES = 130  # ~4.3s (smooth cross-dissolve + 4s memory hold)
-DEFAULT_ELEVENLABS_VOICE_ID = "nPczCjzI2devNBz1zQrb"  # Brian (Deep, Resonant and Comforting)
+OUTRO_FRAMES = 130  # ~4.3s
+DEFAULT_ELEVENLABS_VOICE_ID = "nPczCjzI2devNBz1zQrb"  # Brian
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
 ELEVENLABS_SPEED = 1.10
 EDGE_VOICE = "en-US-AndrewNeural"
 EDGE_RATE = "+8%"
+SERIES_EPOCH = "2026-12-13"
 
 ARCHETYPES = (
     "pillars_to_core",
@@ -64,15 +65,25 @@ VISUAL_MODULES = (
     "isnad_beam",
 )
 
+CLAUSE_VISUALS = (
+    "open_flow",
+    "measure_cap",
+    "lock_mirror",
+    "strike_myth",
+    "truth_rise",
+    "number_node",
+    "seed_bloom",
+    "constellation_dot",
+)
 
-def fetch_todays_hadith() -> dict:
+
+def fetch_todays_hadith() -> tuple[dict, datetime.date]:
     """Fetch today's Hadith atomically via the Supabase get_daily_hadith(p_date) RPC."""
     supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not supabase_url or not service_key:
         raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when no CLI hadith is passed.")
 
-    # REEL_DATE is the date the Reel will be posted, which can be tomorrow when prepared in advance.
     target = os.environ.get("REEL_DATE", "").strip()
     day = datetime.date.fromisoformat(target) if target else datetime.datetime.now(datetime.timezone.utc).date()
 
@@ -94,11 +105,43 @@ def fetch_todays_hadith() -> dict:
     if not chosen or "id" not in chosen:
         raise RuntimeError("get_daily_hadith RPC returned no rows.")
 
-    return {
-        "id": str(chosen["id"]),
-        "hadith_text": str(chosen["hadith_text"]).strip(),
-        "reference": str(chosen["reference"]).strip(),
-    }
+    return (
+        {
+            "id": str(chosen["id"]),
+            "hadith_text": str(chosen["hadith_text"]).strip(),
+            "reference": str(chosen["reference"]).strip(),
+        },
+        day,
+    )
+
+
+def fetch_series_part(day: datetime.date) -> int:
+    """Determine sequential Part number from public.daily_hadith_picks since SERIES_EPOCH."""
+    supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not supabase_url or not service_key:
+        return 1
+
+    url = (
+        f"{supabase_url}/rest/v1/daily_hadith_picks"
+        f"?select=pick_date&pick_date=gte.{SERIES_EPOCH}&pick_date=lte.{day.isoformat()}"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            rows = json.loads(resp.read().decode("utf-8"))
+        return max(1, len(rows))
+    except Exception as exc:
+        print(f"Series part lookup skipped ({exc}); defaulting to Part 1.")
+        return 1
 
 
 def extract_short_arabic_matn(text_ar: str | None) -> str | None:
@@ -109,17 +152,18 @@ def extract_short_arabic_matn(text_ar: str | None) -> str | None:
     if not text_ar:
         return None
     cleaned = text_ar.strip()
-    m = re.search(r"«([^»]{12,115})»", cleaned)
+    edge_strip = " \t\n\r\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+    m = re.search(r"«([^»]{12,135})»", cleaned)
     if m:
-        return m.group(1).strip()
-    m = re.search(r'"([^"]{12,115})"', cleaned)
+        return m.group(1).strip(edge_strip)
+    m = re.search(r'"([^"]{12,135})"', cleaned)
     if m:
-        return m.group(1).strip()
+        return m.group(1).strip(edge_strip)
     for marker in ("قَالَ ", "يَقُولُ "):
         idx = cleaned.rfind(marker)
         if idx != -1:
-            tail = cleaned[idx + len(marker) :].strip().strip(" .،؛\"«»")
-            if 12 <= len(tail) <= 115 and tail in cleaned:
+            tail = cleaned[idx + len(marker) :].strip(edge_strip + " .،؛\"«»")
+            if 12 <= len(tail) <= 135 and tail in cleaned:
                 return tail
     return None
 
@@ -158,310 +202,204 @@ def fetch_hadith_context(reference: str) -> dict:
         return {}
 
 
-def _detect_number_info(lower: str) -> tuple[int | None, list[dict]]:
-    """Detect numbered lists or counts inside a Hadith for radial_counter."""
-    word_map = [
-        ("two ", 2),
-        ("three ", 3),
-        ("four ", 4),
-        ("five ", 5),
-        ("seven ", 7),
-        ("seventy ", 70),
-        ("one hundred ", 100),
-    ]
-    count = None
-    for tok, val in word_map:
-        if tok in lower:
-            count = val
-            break
-    if count is None:
-        return None, []
+def split_hadith_clauses(hadith_text: str) -> list[str]:
+    """
+    Split a Hadith into 2-3 natural spoken clauses while preserving every single
+    character verbatim (joining with spaces reproduces hadith_text).
+    """
+    text = re.sub(r"\s+", " ", hadith_text).strip()
+    if len(text) <= 72:
+        return [text]
 
-    items: list[dict] = []
-    if "health" in lower and "free time" in lower:
-        items = [
-            {"label": "HEALTH", "cueWord": "health", "tone": "gold"},
-            {"label": "FREE TIME", "cueWord": "free", "tone": "emerald"},
-        ]
-    elif "hypocrite" in lower:
-        items = [
-            {"label": "LIES", "cueWord": "lie", "tone": "blue"},
-            {"label": "BETRAYS TRUST", "cueWord": "dishonest", "tone": "blue"},
-            {"label": "BREAKS PROMISES", "cueWord": "promise", "tone": "blue"},
-        ]
-    elif "rights of a muslim" in lower:
-        items = [
-            {"label": "SALAAM", "cueWord": "salaam", "tone": "gold"},
-            {"label": "VISIT SICK", "cueWord": "sick", "tone": "emerald"},
-            {"label": "FUNERALS", "cueWord": "funeral", "tone": "gold"},
-            {"label": "INVITATIONS", "cueWord": "invitation", "tone": "emerald"},
-            {"label": "SNEEZING", "cueWord": "sneeze", "tone": "gold"},
-        ]
-    elif "envy except in two" in lower:
-        items = [
-            {"label": "SPENT WEALTH", "cueWord": "wealth", "tone": "gold"},
-            {"label": "TAUGHT WISDOM", "cueWord": "wisdom", "tone": "emerald"},
-        ]
+    # Split at strong clause boundaries while keeping punctuation on the left clause
+    parts = re.split(
+        r"(?<=[;:])\s+|(?<=,)\s+(?=(?:but|lest|yet|except|otherwise|and)\b)|\s+(?=(?:lest)\b)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    parts = [p.strip() for p in parts if p and p.strip()]
+
+    # Merge fragments that are too short to stand alone
+    merged: list[str] = []
+    for p in parts:
+        if merged and len(p) < 24:
+            merged[-1] = f"{merged[-1]} {p}"
+        elif merged and len(merged[-1]) < 24:
+            merged[-1] = f"{merged[-1]} {p}"
+        else:
+            merged.append(p)
+
+    # Cap at 3 clauses by merging the shortest adjacent pair
+    while len(merged) > 3:
+        best_i = min(range(len(merged) - 1), key=lambda i: len(merged[i]) + len(merged[i + 1]))
+        merged[best_i : best_i + 2] = [f"{merged[best_i]} {merged[best_i + 1]}"]
+
+    # If still 1 long block, split near the middle on a comma or conjunction
+    if len(merged) == 1 and len(text) >= 90:
+        mid = len(text) // 2
+        candidates = [m.start() for m in re.finditer(r",\s+|\s+(?:and|or|then|for)\s+", text)]
+        if candidates:
+            split_at = min(candidates, key=lambda idx: abs(idx - mid))
+            # Include comma if present on left side
+            cut = split_at + 1 if text[split_at] == "," else split_at
+            left = text[:cut].strip()
+            right = text[cut:].strip()
+            if len(left) >= 22 and len(right) >= 22:
+                merged = [left, right]
+
+    return merged
+
+
+def _classify_clause(clause_text: str, idx: int) -> dict:
+    """Choose visual metaphor, label, tone, and highlight words for one clause."""
+    low = clause_text.lower()
+    words = [re.sub(r"[^A-Za-z']", "", w) for w in clause_text.split()]
+    content_words = [w for w in words if len(w) >= 5 and w.lower() not in ("allah", "which", "whose", "their", "there", "should", "would")]
+
+    if any(k in low for k in ("withhold", "forbid", "desert", "betray", "oppress", "dishonest", "break")):
+        visual = "lock_mirror"
+        tone = "blue"
+        label = "WITHHOLD & LOSS" if "withhold" in low else "WARNING"
+        hl = [w for w in words if w.lower() in ("withhold", "withheld", "oppress", "betray", "dishonest", "break", "desert")]
+    elif any(k in low for k in ("charity", "give in", "spend", "lenient", "forgive", "accept", "repay")):
+        visual = "open_flow"
+        tone = "gold"
+        label = "GIVE FREELY" if ("charity" in low or "give" in low) else "GENEROUS HEART"
+        hl = [w for w in words if w.lower() in ("charity", "give", "spend", "lenient", "forgive", "repay", "sufficiency")]
+    elif any(k in low for k in ("limited", "less", "decrease", "deprived")):
+        visual = "measure_cap"
+        tone = "blue"
+        label = "LIMITED MEASURE"
+        hl = [w for w in words if w.lower() in ("reluctantly", "limited", "amount", "decrease", "deprived")]
+    elif any(k in low for k in ("not the one", "is not ", "neither ", "nor ", "never ", "do not ")):
+        visual = "strike_myth"
+        tone = "blue"
+        label = "THE MISCONCEPTION"
+        hl = [w for w in words if w.lower() in ("not", "overcomes", "possessions", "anger", "envy")]
+    elif any(k in low for k in ("mercy", "merciful", "plant", "tree", "sadaqa", "kind", "neighbor", "good")):
+        visual = "seed_bloom"
+        tone = "emerald"
+        label = "MERCY MULTIPLIED"
+        hl = [w for w in words if w.lower() in ("mercy", "merciful", "charitable", "sadaqa", "kindly", "good")]
+    elif any(k in low for k in ("two ", "three ", "four ", "five ", "seven ", "hundred", "seventy")):
+        visual = "number_node"
+        tone = "gold"
+        label = "COUNTED BY THE PROPHET"
+        hl = [w for w in words if w.lower() in ("two", "three", "four", "five", "seven", "hundred", "health", "time")]
+    elif any(k in low for k in ("controls", "patient", "patience", "stillness", "truth", "paradise", "forgiven")):
+        visual = "truth_rise"
+        tone = "gold"
+        label = "THE REAL MEASURE"
+        hl = [w for w in words if w.lower() in ("controls", "strong", "patient", "truth", "paradise", "forgiven", "faith")]
     else:
-        for idx in range(min(count, 5)):
-            items.append({"label": f"PILLAR {idx + 1}", "tone": "gold" if idx % 2 == 0 else "emerald"})
-    return count, items
+        visual = "constellation_dot" if idx == 0 else "truth_rise"
+        tone = "gold"
+        label = "PROPHETIC WISDOM" if idx == 0 else "KEY REMINDER"
+        hl = content_words[:2]
 
-
-def heuristic_storyboard(
-    hadith_text: str,
-    reference: str,
-    hadith_id: str,
-    context: dict | None = None,
-) -> dict:
-    """Deterministic adaptive storyboard tailored to the Hadith's theme & structure."""
-    lower = hadith_text.lower()
-    ctx = context or {}
-    words_clean = [re.sub(r"[^A-Za-z']", "", w) for w in hadith_text.split()]
-    fallback_emph = [w for w in words_clean if len(w) >= 5][-2:] or ["Allah", "faith"]
-
-    num_count, num_items = _detect_number_info(lower)
-
-    if num_count is not None and num_items:
-        fmt = "numbered_breakdown"
-        visual = "radial_counter"
-        archetype = "chain_lantern"
-        hook_title = f"{num_count} THINGS WORTH REMEMBERING"
-        pivot_title = "COUNTED BY THE PROPHET"
-        hook_tags = [it["label"] for it in (num_items + [{"label": "REMINDER"}] * 3)[:3]]
-        dismiss_tags = ["DISTRACTION", "NEGLECT"]
-        core_left, core_right = hook_tags[0], hook_tags[1]
-        hook_line = f"Most days slip past unnoticed. Yet the Prophet highlighted {num_count} things we cannot afford to miss."
-        pivot_line = "Listen closely to what he said:"
-        takeaway = "Reflect on each one before today ends."
-        false_label = None
-        truth_label = f"{num_count} PROPHETIC PILLARS"
-        counter_unit = "KEY POINTS"
-        gold_words = [it["cueWord"] for it in num_items if it.get("cueWord") and it.get("tone") != "blue"] or fallback_emph
-        blue_words = [it["cueWord"] for it in num_items if it.get("cueWord") and it.get("tone") == "blue"]
-
-    elif any(k in lower for k in ("throne", "repentance", "camel", " foam of the sea", "speak to him")):
-        fmt = "constellation_zoom"
-        visual = "constellation_scan"
-        archetype = "chain_lantern"
-        hook_title = "FROM 7,580 NARRATIONS"
-        pivot_title = "MERCY & REMEMBRANCE"
-        hook_tags = ["MERCY", "BUKHARI", "LIGHT"]
-        dismiss_tags = ["NOISE", "DOUBT"]
-        core_left, core_right = "MERCY", "HOPE"
-        hook_line = "Across thousands of preserved sayings, one promise reveals the vastness of Allah's mercy."
-        pivot_line = "The Prophet, peace be upon him, told us:"
-        takeaway = "Never lose hope in Allah's mercy."
-        false_label = None
-        truth_label = "SAHIH AL-BUKHARI"
-        counter_unit = "SAHIH AL-BUKHARI NARRATIONS"
-        gold_words = ["mercy", "repentance", "forgiven", "loves", "paradise"]
-        blue_words = []
-
-    elif any(k in lower for k in ("in anger", "become angry", "furious", "controls himself", "quarrelsome")):
-        fmt = "misconception_flip"
-        visual = "storm_to_calm"
-        archetype = "balance_scales"
-        hook_title = "IMPULSE VS. SELF-MASTERY"
-        pivot_title = "TRUE STRENGTH"
-        hook_tags = ["ANGER", "EGO", "RESTRAINT"]
-        dismiss_tags = ["OUTER FORCE", "IMPULSE"]
-        core_left, core_right = "RESTRAINT", "STILLNESS"
-        hook_line = "The world calls loudness power. When anger rises, holding back feels like weakness—until you hear this."
-        pivot_line = "The Prophet, peace be upon him, redefined strength:"
-        takeaway = "Master your reaction, master your day."
-        false_label = "OVERCOMING OTHERS"
-        truth_label = "SELF-CONTROL IN ANGER"
-        counter_unit = None
-        gold_words = ["strong", "controls", "himself"]
-        blue_words = ["anger", "overcomes"]
-
-    elif any(k in lower for k in ("wealth", "possessions", "poor person", "gold", "debt", "envy")):
-        fmt = "misconception_flip"
-        visual = "rejection_flip" if ("not " in lower or "rather" in lower) else "hourglass_ebb"
-        archetype = "pillars_to_core"
-        hook_title = "WHAT TRUE RICHNESS IS"
-        pivot_title = "SUFFICIENCY OF SOUL"
-        hook_tags = ["POSSESSIONS", "STATUS", "CONTENTMENT"]
-        dismiss_tags = ["ACCUMULATION", "SHOWING OFF"]
-        core_left, core_right = "CONTENTMENT", "GRATITUDE"
-        hook_line = "We measure success by what fills our hands, yet still feel empty inside."
-        pivot_line = "The Prophet, peace be upon him, pointed to the real measure:"
-        takeaway = "Richness begins in a content heart."
-        false_label = "MANY POSSESSIONS"
-        truth_label = "SUFFICIENCY IN THE SOUL"
-        counter_unit = None
-        gold_words = ["sufficiency", "soul", "wealth", "charity", "repay"]
-        blue_words = ["possessions", "injustice", "gold", "spoil"]
-
-    elif any(k in lower for k in ("charity", "sadaqa", "plants", "tree", "neighbor", "widow", "hungry", "mercy", "merciful")):
-        fmt = "constellation_zoom"
-        visual = "ripple_canopy"
-        archetype = "ripple_light"
-        hook_title = "QUIET GOODNESS MULTIPLIED"
-        pivot_title = "MERCY IN ACTION"
-        hook_tags = ["SINCERITY", "KINDNESS", "BARAKAH"]
-        dismiss_tags = ["DELAY", "HESITATION"]
-        core_left, core_right = "MERCY", "GENEROSITY"
-        hook_line = "Small acts of kindness feel invisible in the moment, yet nothing done for Allah ever stays small."
-        pivot_line = "The Messenger of Allah, peace be upon him, taught:"
-        takeaway = "Give mercy today, and watch it return."
-        false_label = "TOO SMALL TO MATTER"
-        truth_label = "ENDLESS BARAKAH"
-        counter_unit = None
-        gold_words = ["charity", "give", "charitable", "mercy", "merciful", "reward", "sadaqa", "needs"]
-        blue_words = ["oppress", "withhold", "reluctantly", "limited", "miser"]
-
-    elif any(k in lower for k in ("ramadan", "qadr", "fasts", "fasting", "sincere", "intentions", "prayer", "mosque")):
-        fmt = "constellation_zoom"
-        visual = "mirror_core"
-        archetype = "two_paths"
-        hook_title = "HIDDEN DEVOTION"
-        pivot_title = "SEEN BY ALLAH ALONE"
-        hook_tags = ["SINCERITY", "DEVOTION", "REWARD"]
-        dismiss_tags = ["HABIT", "SHOWING OFF"]
-        core_left, core_right = "NIYYAH", "SINCERITY"
-        hook_line = "Outward routines can look identical on the surface, while one hidden intention changes everything."
-        pivot_line = "The Prophet, peace be upon him, reminded us:"
-        takeaway = "Purify what only Allah can see."
-        false_label = "OUTWARD ROUTINE"
-        truth_label = "SINCERE FAITH"
-        counter_unit = None
-        gold_words = ["sincere", "faith", "forgiven", "paradise", "rewards"]
-        blue_words = ["noise", "show"]
-
-    elif any(k in lower for k in ("health", "free time", "calamities", "fatigue", "sorrow", "disease", "trials", "stranger")):
-        fmt = "constellation_zoom"
-        visual = "hourglass_ebb"
-        archetype = "balance_scales"
-        hook_title = "THROUGH TIME AND TRIALS"
-        pivot_title = "NOTHING IS WASTED"
-        hook_tags = ["TIME", "PATIENCE", "HOPE"]
-        dismiss_tags = ["DESPAIR", "HEEDLESSNESS"]
-        core_left, core_right = "PATIENCE", "FORGIVENESS"
-        hook_line = "Days pass fast and hardships feel heavy, yet every patient breath carries hidden grace."
-        pivot_line = "Hear this promise from the Prophet, peace be upon him:"
-        takeaway = "Hold steady—even hardship can heal."
-        false_label = "WASTED PAIN"
-        truth_label = "EXPIATION & GRACE"
-        counter_unit = None
-        gold_words = ["patient", "expiates", "paradise", "forgave", "treatment"]
-        blue_words = ["fatigue", "sorrow", "sadness", "distress"]
-
-    elif any(k in lower for k in ("comparison", "better than", "rather than", "loves to meet", "surrounded by", "double-faced", "good dream")):
-        fmt = "misconception_flip"
-        visual = "contrast_split"
-        archetype = "two_paths"
-        hook_title = "TWO REALITIES COMPARED"
-        pivot_title = "THE CLEAR CONTRAST"
-        hook_tags = ["CHOICE", "CLARITY", "TRUTH"]
-        dismiss_tags = ["ILLUSION", "NOISE"]
-        core_left, core_right = "ILLUSION", "REALITY"
-        hook_line = "Two paths can look close on the surface, yet lead to completely opposite ends."
-        pivot_line = "Look at the contrast the Prophet, peace be upon him, drew:"
-        takeaway = "Choose the side that lasts."
-        false_label = "WHAT FADES"
-        truth_label = "WHAT ENDURES"
-        counter_unit = None
-        gold_words = fallback_emph
-        blue_words = [w for w in words_clean if w.lower() in ("dead", "hates", "bad", "desires", "fire", "ask")][:2]
-
-    elif any(k in lower for k in ("is not ", "rather ", "does not ", "do not ")) and len(hadith_text) > 85:
-        fmt = "misconception_flip"
-        visual = "rejection_flip"
-        archetype = "pillars_to_core"
-        hook_title = "REFRAMING WHAT MATTERS"
-        pivot_title = "PROPHETIC CLARITY"
-        hook_tags = ["BELIEF", "CLARITY", "TRUTH"]
-        dismiss_tags = ["ASSUMPTION", "NOISE"]
-        core_left, core_right = "SURFACE", "TRUTH"
-        hook_line = "What feels normal to assume is often the exact thing we need to unlearn."
-        pivot_line = "The Prophet, peace be upon him, set the record straight:"
-        takeaway = "Hold fast to what endures."
-        false_label = "COMMON ASSUMPTION"
-        truth_label = "PROPHETIC TRUTH"
-        counter_unit = None
-        gold_words = fallback_emph
-        blue_words = []
-
-    elif len(hadith_text) <= 95:
-        fmt = "cold_open"
-        visual = "isnad_beam"
-        archetype = "chain_lantern"
-        hook_title = "PROPHETIC WISDOM"
-        pivot_title = "SAHIH AL-BUKHARI"
-        hook_tags = ["TRUTH", "LIGHT", "WISDOM"]
-        dismiss_tags = ["NOISE", "DOUBT"]
-        core_left, core_right = "KNOWLEDGE", "ACTION"
-        hook_line = ""
-        pivot_line = "The Prophet, peace be upon him, said:"
-        takeaway = "Let this truth anchor your day."
-        false_label = None
-        truth_label = reference.upper()
-        counter_unit = None
-        gold_words = fallback_emph
-        blue_words = []
-
-    else:
-        fmt = "constellation_zoom"
-        visual = "constellation_scan"
-        archetype = "chain_lantern"
-        hook_title = "FROM 7,580 NARRATIONS"
-        pivot_title = "PRESERVED TRUTH"
-        hook_tags = ["BUKHARI", "AUTHENTIC", "LIGHT"]
-        dismiss_tags = ["NOISE", "FORGETFULNESS"]
-        core_left, core_right = "REMEMBRANCE", "ACTION"
-        hook_line = "Across thousands of preserved sayings, one clear reminder cuts straight through today's noise."
-        pivot_line = "The Prophet, peace be upon him, said:"
-        takeaway = "Carry this reminder into your day."
-        false_label = None
-        truth_label = "SAHIH AL-BUKHARI"
-        counter_unit = "SAHIH AL-BUKHARI NARRATIONS"
-        gold_words = fallback_emph
-        blue_words = []
-
-    hadith_word_set = {w.lower() for w in words_clean if w}
-    gold_matched = [w for w in gold_words if w.lower() in hadith_word_set] or fallback_emph
-    blue_matched = [w for w in blue_words if w.lower() in hadith_word_set]
-
-    adaptive = {
-        "format": fmt,
-        "visualModule": visual,
-        "chapterLabel": ctx.get("chapterLabel"),
-        "arabicExcerpt": ctx.get("arabicExcerpt"),
-        "falseBeliefLabel": false_label,
-        "truthLabel": truth_label,
-        "counterValue": num_count if visual == "radial_counter" else (7580 if visual == "constellation_scan" else None),
-        "counterUnit": counter_unit,
-        "items": num_items if num_items else None,
-        "goldWords": gold_matched[:4],
-        "blueWords": blue_matched[:3],
-    }
+    if not hl:
+        hl = content_words[:2] or [w for w in words if len(w) >= 4][:2]
 
     return {
-        "archetype": archetype,
-        "hookTitle": hook_title,
-        "pivotTitle": pivot_title,
-        "hookTags": hook_tags[:3],
-        "dismissTags": dismiss_tags[:2],
-        "coreLeftTag": core_left,
-        "coreRightTag": core_right,
-        "emphasisWords": gold_matched[:2] or fallback_emph,
-        "hookLine": hook_line,
-        "pivotLine": pivot_line,
-        "takeawayLine": takeaway,
-        "id": hadith_id,
-        "adaptive": adaptive,
+        "text": clause_text,
+        "label": label,
+        "visual": visual,
+        "tone": tone,
+        "highlightWords": hl[:3],
     }
 
 
-def generate_storyboard_via_llm(
+def _build_hook_subtitle(hadith_text: str) -> str:
+    """Create a tight 3-6 word Hadith-specific hook title (zero generic filler)."""
+    low = hadith_text.lower()
+    if "charity" in low and "withhold" in low:
+        return "Why Holding Back Costs You"
+    if "health" in low and "free time" in low:
+        return "Two Blessings We Lose"
+    if "controls himself" in low and "anger" in low:
+        return "What Real Strength Looks Like"
+    if "wealth" in low and "sufficiency" in low:
+        return "What True Wealth Means"
+    if "mercy" in low and "anger" in low:
+        return "What Allah Wrote Over His Throne"
+    if "hypocrite" in low:
+        return "Three Signs To Watch For"
+    if "oppression" in low:
+        return "The Darkness Of Oppression"
+    if "patience" in low:
+        return "When Patience Counts Most"
+    if "plant" in low and "tree" in low:
+        return "Charity You Never Expected"
+    if "qur'an" in low:
+        return "How To Hold The Qur'an"
+    if "sincere" in low or "ramadan" in low:
+        return "The Quiet Deed Allah Loves"
+    # General crisp extraction from first clause
+    words = [re.sub(r"[^A-Za-z'-]", "", w) for w in hadith_text.split()]
+    words = [w for w in words if w]
+    snippet = " ".join(words[:5])
+    return snippet.title() if len(snippet) <= 34 else " ".join(words[:4]).title()
+
+
+def deterministic_breakdown(
     hadith_text: str,
     reference: str,
     hadith_id: str,
+    part_number: int,
+    context: dict | None = None,
+) -> dict:
+    """Build deterministic clause-by-clause Hadith Breakdown storyboard."""
+    ctx = context or {}
+    raw_clauses = split_hadith_clauses(hadith_text)
+    clauses = [_classify_clause(c, i) for i, c in enumerate(raw_clauses)]
+    hook_subtitle = _build_hook_subtitle(hadith_text)
+
+    gold_words: list[str] = []
+    blue_words: list[str] = []
+    for cl in clauses:
+        if cl["tone"] == "blue":
+            blue_words.extend(cl["highlightWords"])
+        else:
+            gold_words.extend(cl["highlightWords"])
+
+    hook_line = f"Hadith Breakdown, Part {part_number}: {hook_subtitle}."
+    pivot_line = "The Prophet said:"
+    takeaway_line = f"Follow for Part {part_number + 1}."
+
+    return {
+        "id": hadith_id,
+        "archetype": "chain_lantern",
+        "hookTitle": f"PART {part_number:02d}",
+        "pivotTitle": reference.upper(),
+        "hookTags": [c["label"] for c in (clauses + [{"label": "BUKHARI"}] * 3)[:3]],
+        "dismissTags": ["NOISE", "NEGLECT"],
+        "coreLeftTag": clauses[0]["label"],
+        "coreRightTag": clauses[-1]["label"],
+        "emphasisWords": (gold_words or blue_words or ["Allah"])[:2],
+        "hookLine": hook_line,
+        "pivotLine": pivot_line,
+        "takeawayLine": takeaway_line,
+        "breakdown": {
+            "partNumber": part_number,
+            "seriesTitle": "HADITH BREAKDOWN",
+            "hookSubtitle": hook_subtitle,
+            "chapterLabel": ctx.get("chapterLabel"),
+            "arabicExcerpt": ctx.get("arabicExcerpt"),
+            "clauses": clauses,
+            "goldWords": list(dict.fromkeys(gold_words))[:5],
+            "blueWords": list(dict.fromkeys(blue_words))[:4],
+        },
+    }
+
+
+def generate_breakdown_via_llm(
+    hadith_text: str,
+    reference: str,
+    hadith_id: str,
+    part_number: int,
     context: dict | None = None,
 ) -> dict | None:
-    """Optionally use OpenRouter or Groq to tailor the adaptive scene plan + narration script."""
+    """Optionally use OpenRouter or Groq to split the Hadith into 2-3 visual breakdown clauses."""
     openrouter_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
 
@@ -476,33 +414,26 @@ def generate_storyboard_via_llm(
     else:
         return None
 
-    prompt = f"""Create an adaptive, Hadith-specific Instagram Reel storyboard JSON for this authentic Hadith.
+    prompt = f"""Plan a tight, viral "Hadith Breakdown Series (Part {part_number})" Instagram Reel for this authentic Hadith:
 Hadith: "{hadith_text}"
 Reference: "{reference}"
 
 CRITICAL RULES:
-- Pick format from {list(NARRATIVE_FORMATS)}:
-  * misconception_flip: when the Hadith contrasts a common false assumption with truth
-  * numbered_breakdown: when the Hadith lists 2+ items/signs/rights/blessings
-  * constellation_zoom: for spiritual/theological/mercy gems
-  * cold_open: for ultra-crisp Hadiths (set hookLine="" and short pivotLine like "The Prophet, peace be upon him, said:")
-- Pick visualModule from {list(VISUAL_MODULES)} so the animation visually illustrates THIS Hadith's specific metaphor.
-- hookLine (0 words if cold_open, else 12-20 words): Specific modern tension/observation WITHOUT quoting or paraphrasing the Hadith words.
-- pivotLine (6-14 words): Smooth natural bridge introducing the Prophet (peace be upon him).
-- takeawayLine (5-9 words): Crisp closing reflection after the Hadith.
-- NEVER repeat phrases from the Hadith in hookLine or takeawayLine.
-- goldWords: 2-4 exact words from the Hadith representing the truth/positive core.
-- blueWords: 0-3 exact words from the Hadith representing the contrast/caution/misconception (optional).
-- falseBeliefLabel / truthLabel: short 2-4 word uppercase contrast labels.
-- items (only if numbered_breakdown): array of 2-5 objects {{ "label": "SHORT UPPERCASE", "cueWord": "exactWordFromHadith", "tone": "gold"|"blue"|"emerald" }}.
+1. hookSubtitle: 3-6 words specific to THIS Hadith's tension/insight (Title Case, no generic "every day" filler).
+2. clauses: Split the Hadith into 1-3 contiguous verbatim parts. Concatenating clauses[].text with single spaces MUST equal the EXACT Hadith text above without altering, adding, or dropping a single word or punctuation mark.
+3. For each clause pick:
+   - label: 2-3 uppercase words describing the visual state (e.g. "GIVE FREELY", "LIMITED RETURN", "WITHHOLD & LOSS")
+   - visual: one of {list(CLAUSE_VISUALS)}
+   - tone: "gold" | "blue" | "emerald" ("blue" for warnings/misconceptions/losses, "gold"/"emerald" for truth/mercy/action)
+   - highlightWords: 1-3 exact words inside that clause's text.
 
-Return ONLY valid JSON with keys:
-archetype (one of {list(ARCHETYPES)}), format, visualModule, hookTitle, pivotTitle, hookTags (3 uppercase strings), dismissTags (2 uppercase strings), coreLeftTag, coreRightTag, emphasisWords (2 strings), goldWords, blueWords, falseBeliefLabel, truthLabel, counterValue (number or null), counterUnit (string or null), items (array or null), hookLine, pivotLine, takeawayLine."""
+Return ONLY valid JSON:
+{{ "hookSubtitle": "...", "clauses": [ {{ "text": "...", "label": "...", "visual": "...", "tone": "...", "highlightWords": ["..."] }} ] }}"""
 
     body = json.dumps({
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.4,
+        "temperature": 0.3,
         "response_format": {"type": "json_object"},
     }).encode("utf-8")
 
@@ -518,32 +449,65 @@ archetype (one of {list(ARCHETYPES)}), format, visualModule, hookTitle, pivotTit
     try:
         with urllib.request.urlopen(req, timeout=25) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-        content = raw["choices"][0]["message"]["content"]
-        parsed = json.loads(content)
-        if parsed.get("archetype") not in ARCHETYPES:
-            parsed["archetype"] = "pillars_to_core"
-        if len(parsed.get("hookTags", [])) != 3 or len(parsed.get("dismissTags", [])) != 2:
+        parsed = json.loads(raw["choices"][0]["message"]["content"])
+        clauses = parsed.get("clauses")
+        if not isinstance(clauses, list) or not (1 <= len(clauses) <= 3):
             return None
-        fmt = parsed.get("format") if parsed.get("format") in NARRATIVE_FORMATS else "constellation_zoom"
-        vis = parsed.get("visualModule") if parsed.get("visualModule") in VISUAL_MODULES else "constellation_scan"
+
+        # Strict verbatim check: clauses must reconstruct the exact Hadith
+        reconstructed = " ".join(c["text"].strip() for c in clauses)
+        expected = re.sub(r"\s+", " ", hadith_text).strip()
+        if reconstructed != expected:
+            print("LLM clause split altered Hadith text; falling back to deterministic splitter.")
+            return None
+
+        gold_words: list[str] = []
+        blue_words: list[str] = []
+        cleaned_clauses = []
+        for c in clauses:
+            vis = c.get("visual") if c.get("visual") in CLAUSE_VISUALS else "truth_rise"
+            tone = c.get("tone") if c.get("tone") in ("gold", "blue", "emerald") else "gold"
+            hw = [str(w) for w in (c.get("highlightWords") or [])[:3]]
+            cleaned_clauses.append({
+                "text": c["text"].strip(),
+                "label": str(c.get("label") or "KEY POINT").upper()[:28],
+                "visual": vis,
+                "tone": tone,
+                "highlightWords": hw,
+            })
+            if tone == "blue":
+                blue_words.extend(hw)
+            else:
+                gold_words.extend(hw)
+
+        hook_subtitle = str(parsed.get("hookSubtitle") or _build_hook_subtitle(hadith_text)).strip()[:48]
         ctx = context or {}
-        parsed["id"] = hadith_id
-        parsed["adaptive"] = {
-            "format": fmt,
-            "visualModule": vis,
-            "chapterLabel": ctx.get("chapterLabel"),
-            "arabicExcerpt": ctx.get("arabicExcerpt"),
-            "falseBeliefLabel": parsed.get("falseBeliefLabel"),
-            "truthLabel": parsed.get("truthLabel"),
-            "counterValue": parsed.get("counterValue"),
-            "counterUnit": parsed.get("counterUnit"),
-            "items": parsed.get("items"),
-            "goldWords": parsed.get("goldWords") or parsed.get("emphasisWords") or [],
-            "blueWords": parsed.get("blueWords") or [],
+        return {
+            "id": hadith_id,
+            "archetype": "chain_lantern",
+            "hookTitle": f"PART {part_number:02d}",
+            "pivotTitle": reference.upper(),
+            "hookTags": [c["label"] for c in (cleaned_clauses + [{"label": "BUKHARI"}] * 3)[:3]],
+            "dismissTags": ["NOISE", "NEGLECT"],
+            "coreLeftTag": cleaned_clauses[0]["label"],
+            "coreRightTag": cleaned_clauses[-1]["label"],
+            "emphasisWords": (gold_words or blue_words or ["Allah"])[:2],
+            "hookLine": f"Hadith Breakdown, Part {part_number}: {hook_subtitle}.",
+            "pivotLine": "The Prophet said:",
+            "takeawayLine": f"Follow for Part {part_number + 1}.",
+            "breakdown": {
+                "partNumber": part_number,
+                "seriesTitle": "HADITH BREAKDOWN",
+                "hookSubtitle": hook_subtitle,
+                "chapterLabel": ctx.get("chapterLabel"),
+                "arabicExcerpt": ctx.get("arabicExcerpt"),
+                "clauses": cleaned_clauses,
+                "goldWords": list(dict.fromkeys(gold_words))[:5],
+                "blueWords": list(dict.fromkeys(blue_words))[:4],
+            },
         }
-        return parsed
     except Exception as exc:
-        print(f"LLM storyboard skipped ({exc}); using deterministic storyboard.")
+        print(f"LLM breakdown skipped ({exc}); using deterministic breakdown.")
         return None
 
 
@@ -623,13 +587,27 @@ async def synthesize_narration(script: str, out_mp3: str) -> str:
     return "edge-tts"
 
 
+def _word_match(spoken: str, target: str) -> bool:
+    if spoken == target:
+        return True
+    if spoken == "profit" and target == "prophet":
+        return True
+    if target == "give" and spoken == "given":
+        return True
+    if target == "lest" and spoken in ("less", "last"):
+        return True
+    if len(spoken) >= 4 and len(target) >= 4 and spoken[:4] == target[:4]:
+        return True
+    return False
+
+
 def find_phrase_frame(
     words: list[dict],
     target_words: list[str],
     search_from_idx: int,
     default_frame: int,
 ) -> tuple[int, int]:
-    """Find sequential word index & frame matching up to 2-3 target words cleanly."""
+    """Find sequential word index & frame matching target words with homophone tolerance."""
     if not words:
         return search_from_idx, default_frame
     clean_targets = [
@@ -643,27 +621,28 @@ def find_phrase_frame(
     window = clean_targets[:3]
     for i in range(search_from_idx, len(words)):
         w0 = re.sub(r"[^a-z0-9]", "", words[i]["word"].lower())
-        if w0 != window[0]:
+        if not _word_match(w0, window[0]):
             continue
         if len(window) >= 2 and i + 1 < len(words):
             w1 = re.sub(r"[^a-z0-9]", "", words[i + 1]["word"].lower())
-            if w1 != window[1]:
+            if not _word_match(w1, window[1]):
                 continue
         return i, words[i]["start_frame"]
 
-    # Fallback to single-word match if multi-word phrasing differed slightly in Whisper
-    needle = window[0]
-    for i in range(search_from_idx, len(words)):
-        if re.sub(r"[^a-z0-9]", "", words[i]["word"].lower()) == needle:
-            return i, words[i]["start_frame"]
+    # Fallback: match second content word in window (shifted back by 1 if index > search_from_idx)
+    for offset, tok in enumerate(window[:3]):
+        if len(tok) < 4:
+            continue
+        for i in range(search_from_idx + offset, len(words)):
+            w_clean = re.sub(r"[^a-z0-9]", "", words[i]["word"].lower())
+            if _word_match(w_clean, tok):
+                matched_idx = max(search_from_idx, i - offset)
+                return matched_idx, words[matched_idx]["start_frame"]
     return search_from_idx, default_frame
 
 
 def extract_audio_energy(mp3_path: str, total_frames: int) -> list[float]:
-    """
-    Compute smoothed per-frame [0..1] vocal RMS energy using ffmpeg PCM decoding
-    (no heavy audio Python dependencies required).
-    """
+    """Compute smoothed per-frame [0..1] vocal RMS energy via ffmpeg PCM decoding."""
     sample_rate = 8000
     samples_per_frame = sample_rate // FPS
     try:
@@ -695,7 +674,6 @@ def extract_audio_energy(mp3_path: str, total_frames: int) -> list[float]:
 
     peak = max(rms_vals) or 1.0
     norm = [min(1.0, v / (peak * 0.75)) for v in rms_vals]
-    # Exponential smoothing so visual glow pulses organically
     smoothed: list[float] = []
     acc = 0.0
     for v in norm:
@@ -720,8 +698,14 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
                 })
 
     for w in words:
-        if w["word"].lower() == "prophet,":
-            w["word"] = "Prophet,"
+        low = w["word"].lower()
+        clean = re.sub(r"[^a-z]", "", low)
+        if clean in ("prophet", "profit"):
+            w["word"] = "Prophet" + (w["word"][-1] if w["word"][-1] in ".,!?" else "")
+        elif clean in ("haddeth", "hadess", "hadeeth"):
+            w["word"] = "Hadith" + (w["word"][-1] if w["word"][-1] in ".,!?" else "")
+        elif clean == "cost" and "costs" in sb["hookLine"].lower():
+            w["word"] = "costs"
 
     audio_end_frame = words[-1]["end_frame"] if words else int(round(info.duration * FPS))
     total_audio_frames = max(audio_end_frame, int(round(info.duration * FPS)))
@@ -729,62 +713,67 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
     hook_tokens = sb["hookLine"].split()
     pivot_tokens = sb["pivotLine"].split()
     hadith_tokens = hadith["hadith_text"].split()
+    takeaway_tokens = sb["takeawayLine"].split()
 
-    is_cold_open = (sb.get("adaptive") or {}).get("format") == "cold_open" or not hook_tokens
-
-    if is_cold_open:
-        idx = 0
-        hook_end = 0
-        idx2, hadith_start = find_phrase_frame(
-            words,
-            hadith_tokens[:3],
-            min(len(words) - 1, max(0, len(pivot_tokens) - 2)),
-            int(total_audio_frames * 0.18),
-        )
-        pivot_end = max(6, hadith_start - 10)
-    else:
-        idx, hook_end = find_phrase_frame(
-            words,
-            pivot_tokens[:3],
-            min(len(words) - 1, max(0, len(hook_tokens) - 2)),
-            int(total_audio_frames * 0.30),
-        )
-        idx2, hadith_start = find_phrase_frame(
-            words,
-            hadith_tokens[:3],
-            min(len(words) - 1, idx + max(1, len(pivot_tokens) - 3)),
-            int(total_audio_frames * 0.50),
-        )
-        pivot_end = max(hook_end + 45, hadith_start - 16)
-
+    idx, hook_end = find_phrase_frame(
+        words,
+        pivot_tokens[:2],
+        min(len(words) - 1, max(0, len(hook_tokens) - 3)),
+        int(total_audio_frames * 0.20),
+    )
+    idx2, hadith_start = find_phrase_frame(
+        words,
+        hadith_tokens[:3],
+        min(len(words) - 1, idx + len(pivot_tokens)),
+        int(total_audio_frames * 0.28),
+    )
     idx3, hadith_end = find_phrase_frame(
         words,
         hadith_tokens[-3:],
         min(len(words) - 1, idx2 + max(1, len(hadith_tokens) - 3)),
-        int(total_audio_frames * 0.78),
+        int(total_audio_frames * 0.84),
     )
-    citation_frame = min(audio_end_frame - 15, hadith_end + 18)
-    outro_start = audio_end_frame + 14
+    takeaway_idx, takeaway_start = find_phrase_frame(
+        words,
+        takeaway_tokens[:2],
+        min(len(words) - 1, idx3 + 1),
+        min(total_audio_frames, hadith_end + 16),
+    )
+    hadith_finish_frame = (
+        words[takeaway_idx - 1]["end_frame"]
+        if takeaway_idx > idx3 and takeaway_idx - 1 < len(words)
+        else hadith_end + 14
+    )
+
+    # Align each breakdown clause to its exact spoken start/end frames
+    breakdown = sb["breakdown"]
+    clauses = breakdown["clauses"]
+    cursor = idx2
+    for i, cl in enumerate(clauses):
+        cl_words = cl["text"].split()
+        if i == 0:
+            cl["startFrame"] = hadith_start
+        else:
+            next_idx, sf = find_phrase_frame(
+                words,
+                cl_words[:3],
+                cursor,
+                hadith_start + round((i / len(clauses)) * max(30, hadith_finish_frame - hadith_start)),
+            )
+            cursor = max(cursor, next_idx)
+            cl["startFrame"] = sf
+    for i in range(len(clauses) - 1):
+        clauses[i]["endFrame"] = max(clauses[i]["startFrame"] + 15, clauses[i + 1]["startFrame"] - 1)
+    clauses[-1]["endFrame"] = max(clauses[-1]["startFrame"] + 20, hadith_finish_frame + 2)
+
+    intro_end = max(25, hadith_start - 2)
+    summary_start = max(clauses[-1]["endFrame"] + 3, takeaway_start - 8)
+    # Give viewers at least ~2.5s to read the full Arabic + English Hadith card before Outro
+    outro_start = max(audio_end_frame + 16, summary_start + 75)
     total_frames = outro_start + OUTRO_FRAMES
 
-    adaptive = sb.get("adaptive")
-    if adaptive and adaptive.get("items"):
-        cue_frames: list[int] = []
-        cursor = idx2
-        for i, item in enumerate(adaptive["items"]):
-            cw = item.get("cueWord")
-            if cw:
-                next_cursor, f_idx = find_phrase_frame(
-                    words,
-                    [cw],
-                    cursor,
-                    hadith_start + i * 24,
-                )
-                cursor = max(cursor, next_cursor)
-                cue_frames.append(f_idx)
-            else:
-                cue_frames.append(24 + i * 24)
-        adaptive["cueFrames"] = cue_frames
+    breakdown["introEndFrame"] = intro_end
+    breakdown["summaryStartFrame"] = summary_start
 
     audio_energy = extract_audio_energy(mp3_path, total_frames)
 
@@ -804,14 +793,14 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
             "outroAppName": "NŪR ISLAMIC AI",
             "outroTagline": "ASK • READ • VERIFY",
             "outroWebsite": "nurislamicai.app",
-            **({"adaptive": adaptive} if adaptive else {}),
+            "breakdown": breakdown,
         },
         "timings": {
             "hookEndFrame": hook_end,
-            "pivotEndFrame": pivot_end,
+            "pivotEndFrame": max(hook_end + 10, hadith_start - 6),
             "hadithStartFrame": hadith_start,
-            "hadithEndFrame": hadith_end + 15,
-            "citationFrame": citation_frame,
+            "hadithEndFrame": hadith_end + 14,
+            "citationFrame": summary_start + 8,
             "outroStartFrame": outro_start,
             "totalFrames": total_frames,
         },
@@ -826,6 +815,7 @@ def main() -> None:
     parser.add_argument("--hadith-text", default="")
     parser.add_argument("--reference", default="")
     parser.add_argument("--hadith-id", default="sample")
+    parser.add_argument("--part", type=int, default=0)
     parser.add_argument("--out-props", default="props.json")
     args = parser.parse_args()
 
@@ -835,19 +825,20 @@ def main() -> None:
             "hadith_text": args.hadith_text.strip(),
             "reference": args.reference.strip(),
         }
+        part_number = args.part if args.part > 0 else 1
     else:
-        hadith = fetch_todays_hadith()
+        hadith, day = fetch_todays_hadith()
+        part_number = args.part if args.part > 0 else fetch_series_part(day)
 
     context = fetch_hadith_context(hadith["reference"])
-    sb = generate_storyboard_via_llm(hadith["hadith_text"], hadith["reference"], hadith["id"], context)
+    sb = generate_breakdown_via_llm(hadith["hadith_text"], hadith["reference"], hadith["id"], part_number, context)
     if sb is None:
-        sb = heuristic_storyboard(hadith["hadith_text"], hadith["reference"], hadith["id"], context)
+        sb = deterministic_breakdown(hadith["hadith_text"], hadith["reference"], hadith["id"], part_number, context)
 
     script_parts = [sb["hookLine"], sb["pivotLine"], hadith["hadith_text"], sb["takeawayLine"]]
     full_script = " ".join(p.strip() for p in script_parts if p and p.strip())
-    adaptive = sb.get("adaptive") or {}
     print(
-        f"Format: {adaptive.get('format', 'legacy')} | Module: {adaptive.get('visualModule', sb['archetype'])} "
+        f"Hadith Breakdown Part {part_number:02d} | {len(sb['breakdown']['clauses'])} clauses "
         f"| Script length: {len(full_script)} chars"
     )
 

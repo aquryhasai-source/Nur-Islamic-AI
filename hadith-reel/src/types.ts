@@ -22,6 +22,39 @@ export type VisualModule =
   | 'mirror_core'
   | 'isnad_beam';
 
+export type ClauseVisualType =
+  | 'open_flow'
+  | 'measure_cap'
+  | 'lock_mirror'
+  | 'strike_myth'
+  | 'truth_rise'
+  | 'number_node'
+  | 'seed_bloom'
+  | 'constellation_dot';
+
+export interface BreakdownClause {
+  text: string;
+  label: string;
+  visual: ClauseVisualType;
+  tone: 'gold' | 'blue' | 'emerald';
+  highlightWords: string[];
+  startFrame: number;
+  endFrame: number;
+}
+
+export interface HadithBreakdownPlan {
+  partNumber: number;
+  seriesTitle: string;
+  hookSubtitle: string;
+  chapterLabel?: string;
+  arabicExcerpt?: string;
+  introEndFrame: number;
+  summaryStartFrame: number;
+  clauses: BreakdownClause[];
+  goldWords?: string[];
+  blueWords?: string[];
+}
+
 export interface SceneItem {
   label: string;
   sublabel?: string;
@@ -78,6 +111,7 @@ export interface HadithStoryboardSpec {
   outroTagline: string;
   outroWebsite: string;
   adaptive?: AdaptiveScenePlan;
+  breakdown?: HadithBreakdownPlan;
 }
 
 export type DailyHadithProps = {

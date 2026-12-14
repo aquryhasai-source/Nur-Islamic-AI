@@ -17,6 +17,7 @@ import {
 } from './storyboardPrimitives';
 import { ArchetypeVisualLayer } from './archetypes';
 import { AdaptiveVisualLayer } from './adaptiveScenes';
+import { HadithBreakdownView } from './breakdownScene';
 import { DailyHadithProps, HadithStoryboardSpec, WordTiming } from './types';
 
 function buildCaptionPhrases(words: WordTiming[]): {
@@ -57,9 +58,11 @@ const MinimalKineticCaptions: React.FC<{
   frame: number;
   words: WordTiming[];
   outroStartFrame: number;
-}> = ({ frame, words, outroStartFrame }) => {
+  hideBetween?: [number, number];
+}> = ({ frame, words, outroStartFrame, hideBetween }) => {
   const phrases = React.useMemo(() => buildCaptionPhrases(words), [words]);
   if (frame >= outroStartFrame + 8) return null;
+  if (hideBetween && frame >= hideBetween[0] && frame < hideBetween[1]) return null;
 
   const activePhrase = phrases.find(
     (p) => frame >= p.startFrame && frame <= p.endFrame,
@@ -529,11 +532,14 @@ export const TopBeatStepper: React.FC<{
   frame: number;
   timings: DailyHadithProps['timings'];
   isColdOpen: boolean;
-}> = ({ frame, timings, isColdOpen }) => {
+  customBeats?: number[];
+}> = ({ frame, timings, isColdOpen, customBeats }) => {
   if (frame >= timings.outroStartFrame) return null;
-  const beats = isColdOpen
-    ? [0, timings.hadithEndFrame]
-    : [0, timings.hookEndFrame, timings.hadithStartFrame, timings.hadithEndFrame];
+  const beats = customBeats && customBeats.length > 0
+    ? customBeats
+    : isColdOpen
+      ? [0, timings.hadithEndFrame]
+      : [0, timings.hookEndFrame, timings.hadithStartFrame, timings.hadithEndFrame];
   let active = 0;
   for (let i = 0; i < beats.length; i++) {
     if (frame >= beats[i]) active = i;
@@ -615,7 +621,13 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
       <Audio src={staticFile('audio/thunder.mp3')} volume={0.09 * ambientFade} loop />
 
       <Sequence
-        from={spec.adaptive?.format === 'cold_open' ? 2 : Math.max(10, timings.hookEndFrame + 30)}
+        from={
+          spec.breakdown
+            ? Math.max(4, spec.breakdown.introEndFrame)
+            : spec.adaptive?.format === 'cold_open'
+              ? 2
+              : Math.max(10, timings.hookEndFrame + 30)
+        }
         durationInFrames={60}
       >
         <Audio src={staticFile('audio/sfx_sub_bass.wav')} volume={0.3} />
@@ -627,29 +639,51 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
         frame={frame}
         timings={timings}
         isColdOpen={spec.adaptive?.format === 'cold_open'}
+        customBeats={
+          spec.breakdown
+            ? [
+                0,
+                ...spec.breakdown.clauses.map((c) => c.startFrame),
+                spec.breakdown.summaryStartFrame,
+              ]
+            : undefined
+        }
       />
 
-      {spec.adaptive ? (
-        <AdaptiveVisualLayer
+      {spec.breakdown ? (
+        <HadithBreakdownView
           frame={frame}
           fps={fps}
           spec={spec}
           timings={timings}
+          plan={spec.breakdown}
           energy={energy}
         />
       ) : (
-        <ArchetypeVisualLayer frame={frame} spec={spec} timings={timings} />
-      )}
+        <>
+          {spec.adaptive ? (
+            <AdaptiveVisualLayer
+              frame={frame}
+              fps={fps}
+              spec={spec}
+              timings={timings}
+              energy={energy}
+            />
+          ) : (
+            <ArchetypeVisualLayer frame={frame} spec={spec} timings={timings} />
+          )}
 
-      <HadithQuoteScene
-        frame={frame}
-        fps={fps}
-        spec={spec}
-        hadithStartFrame={timings.hadithStartFrame}
-        hadithEndFrame={timings.hadithEndFrame}
-        citationFrame={timings.citationFrame}
-        outroStartFrame={timings.outroStartFrame}
-      />
+          <HadithQuoteScene
+            frame={frame}
+            fps={fps}
+            spec={spec}
+            hadithStartFrame={timings.hadithStartFrame}
+            hadithEndFrame={timings.hadithEndFrame}
+            citationFrame={timings.citationFrame}
+            outroStartFrame={timings.outroStartFrame}
+          />
+        </>
+      )}
 
       <NurDefaultOutro
         frame={frame}
@@ -662,6 +696,11 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
         frame={frame}
         words={words}
         outroStartFrame={timings.outroStartFrame}
+        hideBetween={
+          spec.breakdown
+            ? [spec.breakdown.introEndFrame - 2, spec.breakdown.summaryStartFrame + 8]
+            : undefined
+        }
       />
 
       <div
