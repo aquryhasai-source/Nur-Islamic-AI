@@ -65,8 +65,11 @@ export interface HadithBreakdownPlan {
   arabicExcerpt?: string;
   introEndFrame: number;
   summaryStartFrame: number;
+  hadithHoldEndFrame?: number;
   simplyStartFrame?: number;
   followTag?: string;
+  outroPrompt?: string;
+  outroClosing?: string;
   clauses: BreakdownClause[];
   simplyBeats?: SimplyBeat[];
   goldWords?: string[];

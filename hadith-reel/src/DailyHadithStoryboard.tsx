@@ -504,9 +504,28 @@ const NurDefaultOutro: React.FC<{
         {spec.outroTagline}
       </div>
 
+      {spec.breakdown?.outroPrompt && (
+        <div
+          style={{
+            marginTop: '34px',
+            maxWidth: '820px',
+            textAlign: 'center',
+            fontFamily: "'Nunito', system-ui, sans-serif",
+            fontSize: '34px',
+            fontWeight: 700,
+            lineHeight: 1.38,
+            color: NUR_THEME.ivory,
+            textShadow: '0 4px 20px rgba(0,0,0,0.65)',
+            opacity: subOp,
+          }}
+        >
+          {spec.breakdown.outroPrompt}
+        </div>
+      )}
+
       <div
         style={{
-          marginTop: '48px',
+          marginTop: spec.breakdown?.outroPrompt ? '34px' : '48px',
           padding: '22px 54px',
           borderRadius: '56px',
           background: 'linear-gradient(180deg, #EAD08B 0%, #DEBA66 100%)',
@@ -525,6 +544,26 @@ const NurDefaultOutro: React.FC<{
         <span>{spec.outroWebsite}</span>
         <span>→</span>
       </div>
+
+      {spec.breakdown?.outroClosing && (
+        <div
+          style={{
+            marginTop: '34px',
+            fontFamily: "'Cormorant Upright', Georgia, serif",
+            fontSize: '38px',
+            fontWeight: 700,
+            letterSpacing: '0.04em',
+            color: NUR_THEME.goldLight,
+            textShadow: `0 0 24px ${NUR_THEME.goldGlow}`,
+            opacity: interpolate(frame, [outroStartFrame + 48, outroStartFrame + 72], [0, 1], {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+            }),
+          }}
+        >
+          {spec.breakdown.outroClosing}
+        </div>
+      )}
     </AbsoluteFill>
   );
 };
@@ -618,8 +657,17 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
 
       {audioPath && <Audio src={staticFile(audioPath)} volume={1} />}
 
-      <Audio src={staticFile('audio/ocean-waves.mp3')} volume={0.14 * ambientFade} loop />
-      <Audio src={staticFile('audio/thunder.mp3')} volume={0.09 * ambientFade} loop />
+      {spec.breakdown ? (
+        <>
+          <Audio src={staticFile('audio/ambient_pad_loop.wav')} volume={0.22 * ambientFade} loop />
+          <Audio src={staticFile('audio/ocean-waves.mp3')} volume={0.07 * ambientFade} loop />
+        </>
+      ) : (
+        <>
+          <Audio src={staticFile('audio/ocean-waves.mp3')} volume={0.14 * ambientFade} loop />
+          <Audio src={staticFile('audio/thunder.mp3')} volume={0.09 * ambientFade} loop />
+        </>
+      )}
 
       <Sequence
         from={
@@ -631,28 +679,42 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
         }
         durationInFrames={60}
       >
-        <Audio src={staticFile('audio/sfx_sub_bass.wav')} volume={0.28} />
+        <Audio src={staticFile('audio/sfx_sub_bass.wav')} volume={0.3} />
       </Sequence>
 
       {spec.breakdown?.simplyStartFrame && (
         <>
-          <Sequence
-            from={Math.max(4, timings.hadithStartFrame - 10)}
-            durationInFrames={25}
-          >
-            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.24} />
+          <Sequence from={1} durationInFrames={20}>
+            <Audio src={staticFile('audio/sfx_chime_subtle.wav')} volume={0.24} />
           </Sequence>
-          <Sequence
-            from={Math.max(8, spec.breakdown.simplyStartFrame - 8)}
-            durationInFrames={25}
-          >
-            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.24} />
+          <Sequence from={Math.max(4, timings.hookEndFrame - 4)} durationInFrames={28}>
+            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.25} />
           </Sequence>
-          <Sequence
-            from={Math.max(10, spec.breakdown.simplyStartFrame + 10)}
-            durationInFrames={42}
-          >
-            <Audio src={staticFile('audio/sfx_shimmer_open.wav')} volume={0.22} />
+          <Sequence from={Math.max(4, timings.hadithStartFrame - 2)} durationInFrames={20}>
+            <Audio src={staticFile('audio/sfx_chime_subtle.wav')} volume={0.24} />
+          </Sequence>
+          {spec.breakdown.clauses
+            .filter((c) => c.visual === 'strike_myth' || c.visual === 'lock_mirror')
+            .map((c, i) => (
+              <Sequence key={`imp-${i}`} from={Math.max(2, c.startFrame + 8)} durationInFrames={30}>
+                <Audio src={staticFile('audio/sfx_impact_deep.wav')} volume={0.28} />
+              </Sequence>
+            ))}
+          {spec.breakdown.clauses
+            .filter((c) => c.visual === 'truth_rise' || c.visual === 'open_flow')
+            .map((c, i) => (
+              <Sequence key={`shm-${i}`} from={Math.max(2, c.startFrame)} durationInFrames={42}>
+                <Audio src={staticFile('audio/sfx_shimmer_open.wav')} volume={0.2} />
+              </Sequence>
+            ))}
+          <Sequence from={Math.max(8, spec.breakdown.simplyStartFrame - 8)} durationInFrames={28}>
+            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.26} />
+          </Sequence>
+          <Sequence from={Math.max(10, spec.breakdown.simplyStartFrame + 10)} durationInFrames={42}>
+            <Audio src={staticFile('audio/sfx_shimmer_open.wav')} volume={0.24} />
+          </Sequence>
+          <Sequence from={Math.max(12, timings.outroStartFrame - 8)} durationInFrames={28}>
+            <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.25} />
           </Sequence>
         </>
       )}

@@ -700,3 +700,106 @@ export const ArchitecturalArch3D: React.FC<{
     </div>
   );
 };
+
+/**
+ * Multi-harmonic turbulent wave physics that either surges & gets struck down (myth/anger)
+ * or exponentially damps into golden stillness with a rising Rub el Hizb star (self-mastery/truth).
+ */
+export const TurbulentWaveCanvas: React.FC<{
+  mode: 'turbulent_strike' | 'damp_to_still';
+  frame: number;
+  startFrame: number;
+  energy: number;
+  centerY?: number;
+}> = ({ mode, frame, startFrame, energy, centerY = 470 }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, 1080, 900);
+    const localF = Math.max(0, frame - startFrame);
+    const tSec = localF / 30;
+    const damping = mode === 'damp_to_still' ? Math.exp(-tSec * 1.95) : 1.0 + Math.sin(tSec * 5) * 0.15;
+
+    // 3 multi-harmonic wave ribbons
+    for (let layer = 0; layer < 3; layer++) {
+      const freq = 0.014 + layer * 0.008;
+      const speed = (mode === 'turbulent_strike' ? 0.24 : 0.16) * (layer + 1);
+      const amp = (44 - layer * 10 + energy * 18) * damping;
+
+      ctx.beginPath();
+      for (let x = 160; x <= 920; x += 6) {
+        const envelope = Math.sin(((x - 160) / 760) * Math.PI);
+        const y =
+          centerY +
+          (Math.sin(x * freq + localF * speed + layer) * 0.65 +
+            Math.cos(x * freq * 1.9 - localF * speed * 1.4) * 0.35) *
+            amp *
+            envelope;
+        if (x === 160) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+
+      if (mode === 'turbulent_strike') {
+        ctx.strokeStyle =
+          layer === 0
+            ? 'rgba(127, 168, 214, 0.88)'
+            : layer === 1
+              ? 'rgba(248, 113, 113, 0.55)'
+              : 'rgba(127, 168, 214, 0.32)';
+      } else {
+        ctx.strokeStyle =
+          layer === 0
+            ? 'rgba(255, 224, 138, 0.92)'
+            : layer === 1
+              ? 'rgba(127, 221, 185, 0.62)'
+              : 'rgba(228, 193, 115, 0.30)';
+      }
+      ctx.lineWidth = layer === 0 ? 3.5 : 2.1;
+      ctx.stroke();
+    }
+
+    if (mode === 'turbulent_strike') {
+      // Crimson kinetic slash striking out raw brute force
+      const slashProg = clamp01((localF - 10) / 14);
+      if (slashProg > 0) {
+        const x1 = 330;
+        const y1 = centerY - 95;
+        const x2 = x1 + 420 * slashProg;
+        const y2 = y1 + 190 * slashProg;
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.95)';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    } else {
+      // Serene rising golden core above the calmed horizon
+      const rise = clamp01(localF / 24);
+      const starY = centerY - 22 - rise * 42;
+      const g = ctx.createRadialGradient(540, starY, 6, 540, starY, 95 + energy * 24);
+      g.addColorStop(0, `rgba(255, 232, 165, ${0.85 * rise})`);
+      g.addColorStop(0.45, `rgba(127, 221, 185, ${0.28 * rise})`);
+      g.addColorStop(1, 'rgba(127, 221, 185, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(540, starY, 95 + energy * 24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, [mode, frame, startFrame, energy, centerY]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={1080}
+      height={900}
+      style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}
+    />
+  );
+};

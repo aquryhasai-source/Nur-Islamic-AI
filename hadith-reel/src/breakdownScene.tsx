@@ -6,6 +6,7 @@ import {
   ElasticVaultLock,
   HarmonicBalanceScale,
   ParticlePhysicsCanvas,
+  TurbulentWaveCanvas,
 } from './cinematicPhysics';
 import {
   MonoTag,
@@ -49,12 +50,12 @@ const MiniConstellationCanvas: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, 1080, 760);
+    ctx.clearRect(0, 0, 1080, 720);
     const t = clamp01((frame - startFrame) / Math.max(25, endFrame - startFrame));
-    const cols = 45;
-    const rows = 24;
-    const w = 640;
-    const h = 300;
+    const cols = 42;
+    const rows = 20;
+    const w = 620;
+    const h = 250;
     const x0 = (1080 - w) / 2;
     const y0 = 310;
     const sx = w / (cols - 1);
@@ -105,7 +106,7 @@ const MiniConstellationCanvas: React.FC<{
     <canvas
       ref={ref}
       width={1080}
-      height={760}
+      height={720}
       style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}
     />
   );
@@ -121,21 +122,33 @@ const ClauseVisualGraphic: React.FC<{
   startFrame: number;
   endFrame: number;
   energy: number;
-}> = ({ visual, tone, label, clauseIdx, frame, fps, startFrame, endFrame, energy }) => {
+  showIndex?: boolean;
+}> = ({
+  visual,
+  tone,
+  label,
+  clauseIdx,
+  frame,
+  fps,
+  startFrame,
+  endFrame,
+  energy,
+  showIndex = true,
+}) => {
   const prog = clamp01((frame - startFrame) / Math.max(24, (endFrame - startFrame) * 0.65));
   const boil = boilStep(frame, 6);
   const color = toneHex(tone);
-  const cy = 490;
+  const cy = 445;
 
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
       <MonoTag
-        text={`${String(clauseIdx + 1).padStart(2, '0')} • ${label}`}
+        text={showIndex ? `${String(clauseIdx + 1).padStart(2, '0')} • ${label}` : label}
         x={540}
-        y={292}
-        opacity={0.92}
+        y={280}
+        opacity={0.94}
         color={color}
-        size={17}
+        size={18}
       />
 
       {visual === 'rizq_vortex' && (
@@ -151,6 +164,26 @@ const ClauseVisualGraphic: React.FC<{
       {visual === 'open_flow' && (
         <ParticlePhysicsCanvas
           mode="ember_rise"
+          frame={frame}
+          startFrame={startFrame}
+          energy={energy}
+          centerY={cy}
+        />
+      )}
+
+      {visual === 'strike_myth' && (
+        <TurbulentWaveCanvas
+          mode="turbulent_strike"
+          frame={frame}
+          startFrame={startFrame}
+          energy={energy}
+          centerY={cy}
+        />
+      )}
+
+      {visual === 'truth_rise' && (
+        <TurbulentWaveCanvas
+          mode="damp_to_still"
           frame={frame}
           startFrame={startFrame}
           energy={energy}
@@ -186,10 +219,9 @@ const ClauseVisualGraphic: React.FC<{
         />
       )}
 
-      <svg width="1080" height="820" style={{ position: 'absolute', left: 0, top: 0 }}>
+      <svg width="1080" height="720" style={{ position: 'absolute', left: 0, top: 0 }}>
         {visual === 'open_flow' && (
           <g>
-            {/* Sculpted glowing crescent open-hand chalice releasing golden arcs */}
             <path
               d={`M 365 ${cy + 58} Q 540 ${cy + 132} 715 ${cy + 58}`}
               fill="none"
@@ -198,18 +230,10 @@ const ClauseVisualGraphic: React.FC<{
               strokeLinecap="round"
               style={{ filter: `drop-shadow(0 0 18px ${NUR_THEME.goldGlow})` }}
             />
-            <path
-              d={`M 415 ${cy + 78} Q 540 ${cy + 148} 665 ${cy + 78}`}
-              fill="none"
-              stroke={NUR_THEME.emerald}
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              opacity={0.78}
-            />
             <circle
               cx={540}
-              cy={cy + 30}
-              r={38 + energy * 14}
+              cy={cy + 26}
+              r={34 + energy * 14}
               fill="rgba(255, 224, 138, 0.22)"
               stroke="#FFE08A"
               strokeWidth={2.5}
@@ -218,7 +242,7 @@ const ClauseVisualGraphic: React.FC<{
             {[-120, -60, 0, 60, 120].map((dx, i) => (
               <SketchPath
                 key={dx}
-                d={`M 540 ${cy - 10} Q ${540 + dx * 0.55} ${cy - 90} ${540 + dx * 1.45} ${cy - 165}`}
+                d={`M 540 ${cy - 10} Q ${540 + dx * 0.55} ${cy - 80} ${540 + dx * 1.45} ${cy - 145}`}
                 progress={clamp01((prog - i * 0.05) * 1.45)}
                 color={i % 2 === 0 ? '#FFE08A' : NUR_THEME.emerald}
                 strokeWidth={2.5}
@@ -228,77 +252,38 @@ const ClauseVisualGraphic: React.FC<{
           </g>
         )}
 
-        {visual === 'strike_myth' && (
-          <g>
-            <path
-              d={Array.from({ length: 45 }, (_, idx) => {
-                const x = 220 + idx * 14;
-                const y = cy + Math.sin(idx * 0.7 + frame * 0.35) * (48 + energy * 16);
-                return `${idx === 0 ? 'M' : 'L'} ${x} ${y.toFixed(1)}`;
-              }).join(' ')}
-              fill="none"
-              stroke={NUR_THEME.slateBlue}
-              strokeWidth={3.2}
-            />
-            <line
-              x1={320}
-              y1={cy - 105}
-              x2={320 + 440 * prog}
-              y2={cy - 105 + 210 * prog}
-              stroke="#F87171"
-              strokeWidth={4}
-              strokeLinecap="round"
-            />
-          </g>
-        )}
-
         {visual === 'truth_rise' && (
-          <g>
-            <SketchPath
-              d={sketchSegment(190, cy + 40, 890, cy + 40, 88 + boil, 1.0, 10)}
-              progress={prog}
-              color="#FFE08A"
-              strokeWidth={3}
-              glowColor={NUR_THEME.goldGlow}
+          <g transform={`translate(540, ${cy - 62}) scale(${0.65 + prog * 0.38 + energy * 0.12})`}>
+            <path
+              d="M 0 -55 L 17 -17 L 55 0 L 17 17 L 0 55 L -17 17 L -55 0 L -17 -17 Z"
+              fill="rgba(255,224,138,0.22)"
+              stroke="#FFE08A"
+              strokeWidth={2.5}
+              style={{ filter: `drop-shadow(0 0 20px ${NUR_THEME.goldGlow})` }}
             />
-            <g transform={`translate(540, ${cy - 35}) scale(${0.7 + prog * 0.35 + energy * 0.1})`}>
-              <circle cx={0} cy={0} r={75} fill={NUR_THEME.goldGlow} opacity={0.35 * prog} />
-              <path
-                d="M 0 -55 L 18 -18 L 55 0 L 18 18 L 0 55 L -18 18 L -55 0 L -18 -18 Z"
-                fill="rgba(255,224,138,0.22)"
-                stroke="#FFE08A"
-                strokeWidth={2.5}
-              />
-            </g>
+            <circle cx={0} cy={0} r={74} fill="none" stroke={NUR_THEME.emerald} strokeWidth={1.4} opacity={0.55 * prog} />
           </g>
         )}
 
         {visual === 'number_node' && (
           <g transform={`translate(540, ${cy})`}>
+            <circle cx={0} cy={0} r={118} fill="none" stroke="rgba(228,193,115,0.34)" strokeWidth={2} />
             <circle
               cx={0}
               cy={0}
-              r={130}
-              fill="none"
-              stroke="rgba(228,193,115,0.32)"
-              strokeWidth={2}
-            />
-            <circle
-              cx={0}
-              cy={0}
-              r={155}
+              r={142}
               fill="none"
               stroke={NUR_THEME.emerald}
-              strokeWidth={1.4}
+              strokeWidth={1.5}
               strokeDasharray="4 10"
               transform={`rotate(${frame * 0.4})`}
             />
             <text
               x={0}
-              y={34}
+              y={32}
               textAnchor="middle"
               fill="#FFE08A"
-              fontSize="112"
+              fontSize="104"
               fontFamily="Cormorant Upright, Georgia, serif"
               fontWeight="700"
               style={{ filter: `drop-shadow(0 0 24px ${NUR_THEME.goldGlow})` }}
@@ -310,7 +295,7 @@ const ClauseVisualGraphic: React.FC<{
 
         {visual === 'seed_bloom' && (
           <g>
-            {[90, 155, 225].map((r, i) => (
+            {[85, 145, 210].map((r, i) => (
               <SketchPath
                 key={r}
                 d={sketchCirclePath(540, cy, r + energy * 10, 90 + i + boil, 1.3, 32)}
@@ -323,7 +308,7 @@ const ClauseVisualGraphic: React.FC<{
             <circle
               cx={540}
               cy={cy}
-              r={20 + energy * 10}
+              r={18 + energy * 10}
               fill="#FFE08A"
               style={{ filter: `drop-shadow(0 0 22px ${NUR_THEME.goldGlow})` }}
             />
@@ -342,7 +327,8 @@ const KineticWordLine: React.FC<{
   highlightWords: string[];
   tone: BreakdownClause['tone'];
   fontSize?: number;
-}> = ({ text, frame, startFrame, endFrame, highlightWords, tone, fontSize = 54 }) => {
+  baseOpacity?: number;
+}> = ({ text, frame, startFrame, endFrame, highlightWords, tone, fontSize = 58, baseOpacity = 0.52 }) => {
   const hColor = toneHex(tone);
   const tokens = text.split(' ');
   const span = Math.max(18, endFrame - startFrame - 6);
@@ -353,9 +339,9 @@ const KineticWordLine: React.FC<{
         fontFamily: "'Cormorant Upright', Georgia, serif",
         fontSize: `${fontSize}px`,
         fontWeight: 700,
-        lineHeight: 1.28,
+        lineHeight: 1.26,
         color: NUR_THEME.ivory,
-        textShadow: '0 6px 30px rgba(0,0,0,0.7)',
+        textShadow: '0 6px 30px rgba(0,0,0,0.72)',
         textAlign: 'center',
       }}
     >
@@ -365,11 +351,11 @@ const KineticWordLine: React.FC<{
           (h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, ''),
         );
         const wStart = startFrame + (i / Math.max(1, tokens.length)) * span;
-        const wOp = interpolate(frame, [wStart, wStart + 7], [0.24, 1], {
+        const wOp = interpolate(frame, [wStart, wStart + 6], [baseOpacity, 1], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
         });
-        const wLift = interpolate(frame, [wStart, wStart + 8], [10, 0], {
+        const wLift = interpolate(frame, [wStart, wStart + 7], [7, 0], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
         });
@@ -406,12 +392,12 @@ export const HadithBreakdownView: React.FC<{
   const hasThreeActs = Boolean(plan.simplyBeats && plan.simplyBeats.length > 0 && plan.simplyStartFrame);
   const outroFade = interpolate(
     frame,
-    [timings.outroStartFrame - 8, timings.outroStartFrame + 18],
+    [timings.outroStartFrame - 8, timings.outroStartFrame + 16],
     [1, 0],
     { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
   );
 
-  // Impact frames for subtle 3D camera micro-shake
+  // Impact frames for 3D camera impulse shake
   const impulseFrames: number[] = [];
   for (const cl of plan.clauses) {
     if (cl.visual === 'lock_mirror' || cl.visual === 'strike_myth') {
@@ -422,17 +408,17 @@ export const HadithBreakdownView: React.FC<{
     impulseFrames.push(plan.simplyStartFrame + 10);
   }
 
-  // Act 1: Hook (0 .. introEndFrame)
+  // Act 1: Hook ("Did you know? ...")
   const inAct1 = frame < plan.introEndFrame;
   const act1Op = interpolate(
     frame,
-    [0, 8, Math.max(12, plan.introEndFrame - 12), Math.max(14, plan.introEndFrame - 2)],
+    [0, 8, Math.max(12, plan.introEndFrame - 10), Math.max(14, plan.introEndFrame - 2)],
     [0, 1, 1, 0],
     { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
   );
-  const partSpring = animSpring(frame, 3, fps, 14);
+  const hookSpring = animSpring(frame, 3, fps, 14);
 
-  // Pivot tag ("OUR PROPHET ﷺ ONCE SAID") between hookEndFrame and hadithStartFrame
+  // Pivot tag ("Our Prophet ﷺ once said")
   const inPivot =
     hasThreeActs &&
     frame >= Math.max(8, timings.hookEndFrame - 2) &&
@@ -440,22 +426,39 @@ export const HadithBreakdownView: React.FC<{
   const pivotOp = inPivot
     ? interpolate(
         frame,
-        [timings.hookEndFrame - 2, timings.hookEndFrame + 6, timings.hadithStartFrame - 11, timings.hadithStartFrame - 2],
+        [timings.hookEndFrame - 2, timings.hookEndFrame + 6, timings.hadithStartFrame - 10, timings.hadithStartFrame - 2],
         [0, 1, 1, 0],
         { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
       )
     : 0;
 
-  // Act 2: Verbatim Hadith Clause-by-Clause
-  const activeClauseIdx = plan.clauses.findIndex(
-    (c) => frame >= c.startFrame - 2 && frame < c.endFrame + 2,
-  );
-  const activeClause = activeClauseIdx >= 0 ? plan.clauses[activeClauseIdx] : null;
-  const inAct2 = Boolean(activeClause) && (!hasThreeActs || frame < (plan.simplyStartFrame ?? 99999));
-
-  // Act 3: "To say it simply..." 3D Portal Breakdown (when simplyBeats are supplied)
+  // Act 2: Full Verbatim Hadith continuously held from hadithStartFrame through hadithHoldEndFrame
+  const act2End = plan.hadithHoldEndFrame ?? plan.clauses[plan.clauses.length - 1]?.endFrame ?? timings.hadithEndFrame;
   const simplyStart = plan.simplyStartFrame ?? plan.summaryStartFrame;
-  const act3Enter = Math.min(simplyStart - 4, (plan.clauses[plan.clauses.length - 1]?.endFrame ?? simplyStart) + 1);
+  const act2Cutoff = hasThreeActs ? Math.min(act2End, simplyStart - 2) : act2End;
+  const inAct2 = hasThreeActs && frame >= timings.hadithStartFrame - 2 && frame < act2Cutoff;
+
+  const activeClauseIdx = Math.max(
+    0,
+    plan.clauses.findIndex((c) => frame >= c.startFrame - 2 && frame < c.endFrame + 2),
+  );
+  const clampedClauseIdx =
+    frame >= (plan.clauses[plan.clauses.length - 1]?.startFrame ?? 0)
+      ? plan.clauses.length - 1
+      : activeClauseIdx;
+  const activeClause = plan.clauses[clampedClauseIdx] ?? plan.clauses[0];
+
+  const act2Op = inAct2
+    ? interpolate(
+        frame,
+        [timings.hadithStartFrame - 2, timings.hadithStartFrame + 8, act2Cutoff - 8, act2Cutoff],
+        [0, 1, 1, 0],
+        { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
+      )
+    : 0;
+
+  // Act 3: "To say it simply..." 3D Archway Breakdown + Follow CTA
+  const act3Enter = Math.min(simplyStart - 2, act2Cutoff);
   const inAct3 = hasThreeActs && frame >= act3Enter;
   const act3Op = inAct3
     ? interpolate(frame, [act3Enter, act3Enter + 9], [0, 1], {
@@ -475,125 +478,120 @@ export const HadithBreakdownView: React.FC<{
         ? simplyBeats[simplyBeats.length - 1]
         : simplyBeats[0] ?? null;
 
-  // Dynamic 3D door opening angle across Act 3 beats:
-  // beat 0 ("open hands invite open doors") swings open 0.12 -> 0.86
-  // beat 1 ("Hold back out of fear") shuts inward 0.86 -> 0.14
-  // beat 2 ("Give freely / never runs out") bursts wide open 0.14 -> 1.0
   let doorOpen = 0.86;
   if (inAct3 && activeSimply) {
-    const bProg = clamp01((frame - activeSimply.startFrame) / Math.max(14, (activeSimply.endFrame - activeSimply.startFrame) * 0.48));
-    if (activeSimplyIdx === 0) {
-      doorOpen = 0.12 + bProg * 0.74;
-    } else if (activeSimplyIdx === 1 && activeSimply.visual === 'lock_mirror') {
+    const bProg = clamp01(
+      (frame - activeSimply.startFrame) /
+        Math.max(14, (activeSimply.endFrame - activeSimply.startFrame) * 0.48),
+    );
+    if (activeSimplyIdx === 0 && (activeSimply.visual === 'strike_myth' || activeSimply.visual === 'lock_mirror')) {
+      doorOpen = 0.65 - bProg * 0.52;
+    } else if (activeSimplyIdx === 0) {
+      doorOpen = 0.14 + bProg * 0.72;
+    } else if (activeSimplyIdx === 1 && (activeSimply.visual === 'lock_mirror' || activeSimply.visual === 'strike_myth')) {
       doorOpen = 0.86 - bProg * 0.72;
     } else {
-      doorOpen = 0.14 + bProg * 0.86;
+      doorOpen = 0.18 + bProg * 0.82;
     }
   }
 
-  // Legacy Fallback Summary Card (when simplyBeats is not populated)
-  const inLegacySummary = !hasThreeActs && frame >= plan.summaryStartFrame - 2;
-  const legacySummaryOp = inLegacySummary
-    ? interpolate(frame, [plan.summaryStartFrame - 2, plan.summaryStartFrame + 10], [0, 1], {
-        extrapolateLeft: 'clamp',
-        extrapolateRight: 'clamp',
-      }) * outroFade
-    : 0;
-  const fullTokens = spec.hadithText.split(' ');
   const goldList = plan.goldWords ?? spec.emphasisWords;
   const blueList = plan.blueWords ?? [];
+  const hadithFontSize =
+    spec.hadithText.length > 170 ? 50 : spec.hadithText.length > 125 ? 56 : 62;
 
   return (
     <CinematicCameraStage frame={frame} impulseFrames={impulseFrames}>
       <div style={{ position: 'absolute', inset: 0, opacity: outroFade, pointerEvents: 'none' }}>
-        {/* Persistent Series Label */}
-        <MonoTag
-          text={`${plan.seriesTitle} • PART ${String(plan.partNumber).padStart(2, '0')}`}
-          x={540}
-          y={202}
-          opacity={0.82}
-          color={NUR_THEME.gold}
-          size={15}
-        />
+        {/* Prominent Top Brand Header (NO Part 01/02) */}
+        <div
+          style={{
+            position: 'absolute',
+            top: '188px',
+            left: 0,
+            right: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '18px',
+          }}
+        >
+          <div style={{ width: '56px', height: '1.5px', background: `linear-gradient(90deg, transparent, ${NUR_THEME.gold})` }} />
+          <div
+            style={{
+              fontFamily: "'JetBrains Mono', monospace",
+              fontSize: '21px',
+              fontWeight: 800,
+              letterSpacing: '0.26em',
+              color: NUR_THEME.goldLight,
+              textShadow: `0 0 18px ${NUR_THEME.goldGlow}`,
+            }}
+          >
+            {plan.seriesTitle}
+          </div>
+          <div style={{ width: '56px', height: '1.5px', background: `linear-gradient(270deg, transparent, ${NUR_THEME.gold})` }} />
+        </div>
 
-        {/* ACT 1: RELATABLE INSIGHT HOOK + RIZQ PARTICLE FOUNTAIN */}
+        {/* ACT 1: "DID YOU KNOW?" HOOK */}
         {inAct1 && (
           <div style={{ position: 'absolute', inset: 0, opacity: act1Op }}>
-            <ParticlePhysicsCanvas
-              mode="vortex_loop"
+            <ClauseVisualGraphic
+              visual={plan.hookVisual || 'rizq_vortex'}
+              tone={plan.hookVisual === 'strike_myth' ? 'blue' : 'gold'}
+              label={plan.hookSubtitle}
+              clauseIdx={0}
               frame={frame}
+              fps={fps}
               startFrame={0}
+              endFrame={plan.introEndFrame}
               energy={energy}
-              centerY={470}
+              showIndex={false}
             />
 
             <div
               style={{
                 position: 'absolute',
-                top: '262px',
+                top: '680px',
                 left: 0,
                 right: 0,
                 display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
+                justifyContent: 'center',
+                transform: `scale(${hookSpring})`,
               }}
             >
               <div
                 style={{
-                  padding: '9px 26px',
+                  padding: '8px 26px',
                   borderRadius: '999px',
+                  background: 'rgba(12, 75, 63, 0.55)',
                   border: `1.5px solid ${NUR_THEME.gold}`,
-                  background: 'rgba(12, 75, 63, 0.48)',
                   fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '16px',
+                  fontSize: '18px',
                   fontWeight: 700,
                   letterSpacing: '0.22em',
                   color: '#FFE08A',
-                  transform: `scale(${partSpring})`,
                 }}
               >
-                PART {String(plan.partNumber).padStart(2, '0')} • {plan.hookSubtitle}
+                DID YOU KNOW?
               </div>
             </div>
 
-            <div
-              style={{
-                position: 'absolute',
-                top: '770px',
-                left: '84px',
-                right: '84px',
-              }}
-            >
+            <div style={{ position: 'absolute', top: '755px', left: '78px', right: '78px' }}>
               <KineticWordLine
                 text={plan.hookHeadline || plan.hookSubtitle}
                 frame={frame}
-                startFrame={4}
-                endFrame={Math.max(40, timings.hookEndFrame - 4)}
-                highlightWords={goldList.concat(['Rizq', 'give', 'get', 'more'])}
+                startFrame={6}
+                endFrame={Math.max(45, timings.hookEndFrame - 4)}
+                highlightWords={goldList.concat(['Did', 'you', 'know', 'Rizq', 'strength', 'strong', 'hard'])}
                 tone="gold"
                 fontSize={62}
+                baseOpacity={0.55}
               />
-              <div
-                style={{
-                  marginTop: '24px',
-                  textAlign: 'center',
-                  fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '15px',
-                  letterSpacing: '0.22em',
-                  color: NUR_THEME.slateBlue,
-                  opacity: interpolate(frame, [10, 24], [0, 0.9], {
-                    extrapolateLeft: 'clamp',
-                    extrapolateRight: 'clamp',
-                  }),
-                }}
-              >
-                {spec.reference}
-              </div>
             </div>
           </div>
         )}
 
-        {/* TRANSITION PIVOT ("OUR PROPHET ﷺ ONCE SAID") */}
+        {/* TRANSITION PIVOT ("Our Prophet ﷺ once said") */}
         {inPivot && (
           <div
             style={{
@@ -611,7 +609,7 @@ export const HadithBreakdownView: React.FC<{
             <div
               style={{
                 fontFamily: "'Cormorant Upright', Georgia, serif",
-                fontSize: '54px',
+                fontSize: '58px',
                 fontWeight: 700,
                 color: NUR_THEME.ivory,
                 textShadow: `0 0 28px ${NUR_THEME.goldGlow}`,
@@ -625,9 +623,9 @@ export const HadithBreakdownView: React.FC<{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '10px',
-                padding: '10px 24px',
+                padding: '10px 26px',
                 borderRadius: '999px',
-                background: 'rgba(12, 75, 63, 0.48)',
+                background: 'rgba(12, 75, 63, 0.5)',
                 border: `1.5px solid ${NUR_THEME.gold}`,
               }}
             >
@@ -635,7 +633,7 @@ export const HadithBreakdownView: React.FC<{
               <span
                 style={{
                   fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '16px',
+                  fontSize: '18px',
                   fontWeight: 700,
                   letterSpacing: '0.16em',
                   color: '#FFE08A',
@@ -647,118 +645,148 @@ export const HadithBreakdownView: React.FC<{
           </div>
         )}
 
-        {/* ACT 2: VERBATIM HADITH CLAUSE-BY-CLAUSE + PHYSICS VISUALS */}
+        {/* ACT 2: FULL VERBATIM HADITH (LARGE & HELD ON SCREEN) + MORPHING PHYSICS STAGE */}
         {inAct2 && activeClause && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              opacity: interpolate(
-                frame,
-                [
-                  activeClause.startFrame - 2,
-                  activeClause.startFrame + 8,
-                  activeClause.endFrame - 6,
-                  activeClause.endFrame + 2,
-                ],
-                [0, 1, 1, 0],
-                { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
-              ),
-            }}
-          >
-            {/* Subtle citation badge */}
-            <div
-              style={{
-                position: 'absolute',
-                top: '238px',
-                left: 0,
-                right: 0,
-                display: 'flex',
-                justifyContent: 'center',
-              }}
-            >
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '6px 18px',
-                  borderRadius: '999px',
-                  background: 'rgba(12, 75, 63, 0.42)',
-                  border: `1px solid rgba(228,193,115,0.45)`,
-                  fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '13px',
-                  letterSpacing: '0.16em',
-                  color: '#FFE08A',
-                }}
-              >
-                <span style={{ color: NUR_THEME.emerald }}>✓</span>
-                <span>{spec.reference}</span>
-              </div>
-            </div>
-
-            {plan.arabicExcerpt && (
-              <div
-                dir="rtl"
-                style={{
-                  position: 'absolute',
-                  top: '1155px',
-                  left: '90px',
-                  right: '90px',
-                  textAlign: 'center',
-                  fontFamily: "'Amiri', Georgia, serif",
-                  fontSize: '30px',
-                  lineHeight: 1.5,
-                  color: 'rgba(255, 224, 138, 0.36)',
-                }}
-              >
-                {plan.arabicExcerpt}
-              </div>
-            )}
-
+          <div style={{ position: 'absolute', inset: 0, opacity: act2Op }}>
             <ClauseVisualGraphic
               visual={activeClause.visual}
               tone={activeClause.tone}
               label={activeClause.label}
-              clauseIdx={activeClauseIdx}
+              clauseIdx={clampedClauseIdx}
               frame={frame}
               fps={fps}
               startFrame={activeClause.startFrame}
               endFrame={activeClause.endFrame}
               energy={energy}
+              showIndex={false}
             />
 
+            {/* Full Verbatim Hadith Card — stays crisp & legible across ALL clauses + Hold */}
             <div
               style={{
                 position: 'absolute',
-                top: '760px',
-                left: '86px',
-                right: '86px',
+                top: '655px',
+                left: '60px',
+                right: '60px',
+                padding: '38px 40px 34px',
+                borderRadius: '28px',
+                background: 'rgba(6, 10, 34, 0.58)',
+                border: '1.5px solid rgba(228, 193, 115, 0.28)',
+                boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+                textAlign: 'center',
               }}
             >
-              <KineticWordLine
-                text={activeClause.text}
-                frame={frame}
-                startFrame={activeClause.startFrame}
-                endFrame={activeClause.endFrame}
-                highlightWords={activeClause.highlightWords}
-                tone={activeClause.tone}
-                fontSize={activeClause.text.length > 75 ? 48 : 56}
-              />
+              {plan.arabicExcerpt && (
+                <div
+                  dir="rtl"
+                  style={{
+                    fontFamily: "'Amiri', Georgia, serif",
+                    fontSize: '34px',
+                    lineHeight: 1.5,
+                    color: 'rgba(255, 224, 138, 0.86)',
+                    marginBottom: '20px',
+                    textShadow: '0 4px 18px rgba(0,0,0,0.65)',
+                  }}
+                >
+                  {plan.arabicExcerpt}
+                </div>
+              )}
+
+              <div
+                style={{
+                  fontFamily: "'Cormorant Upright', Georgia, serif",
+                  fontSize: `${hadithFontSize}px`,
+                  fontWeight: 700,
+                  lineHeight: 1.26,
+                  color: NUR_THEME.ivory,
+                  textShadow: '0 6px 26px rgba(0,0,0,0.75)',
+                }}
+              >
+                <span style={{ color: NUR_THEME.gold, marginRight: '6px' }}>“</span>
+                {plan.clauses.map((cl, cIdx) => {
+                  const tokens = cl.text.split(' ');
+                  const span = Math.max(18, cl.endFrame - cl.startFrame - 4);
+                  const hColor = toneHex(cl.tone);
+                  return (
+                    <React.Fragment key={cIdx}>
+                      {tokens.map((tok, tIdx) => {
+                        const clean = tok.toLowerCase().replace(/[^a-z0-9]/g, '');
+                        const isBlue =
+                          cl.tone === 'blue' &&
+                          (cl.highlightWords.some((h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, '')) ||
+                            blueList.some((h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, '')));
+                        const isGoldOrEmerald =
+                          !isBlue &&
+                          (cl.highlightWords.some((h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, '')) ||
+                            goldList.some((h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, '')));
+                        const wStart = cl.startFrame + (tIdx / Math.max(1, tokens.length)) * span;
+                        const wOp = interpolate(frame, [wStart, wStart + 6], [0.54, 1], {
+                          extrapolateLeft: 'clamp',
+                          extrapolateRight: 'clamp',
+                        });
+                        return (
+                          <span
+                            key={`${cIdx}-${tIdx}`}
+                            style={{
+                              opacity: wOp,
+                              color: isBlue
+                                ? NUR_THEME.slateBlue
+                                : isGoldOrEmerald
+                                  ? hColor
+                                  : NUR_THEME.ivory,
+                              textShadow:
+                                isBlue || isGoldOrEmerald ? `0 0 24px ${hColor}88` : undefined,
+                            }}
+                          >
+                            {tok}{' '}
+                          </span>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+                <span style={{ color: NUR_THEME.gold }}>”</span>
+              </div>
+
+              <div
+                style={{
+                  marginTop: '28px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '10px 26px',
+                  borderRadius: '999px',
+                  background: 'rgba(12, 75, 63, 0.52)',
+                  border: `1.5px solid ${NUR_THEME.gold}`,
+                }}
+              >
+                <span style={{ color: NUR_THEME.emerald, fontSize: '18px', fontWeight: 900 }}>✓</span>
+                <span
+                  style={{
+                    fontFamily: "'JetBrains Mono', monospace",
+                    fontSize: '18px',
+                    fontWeight: 700,
+                    letterSpacing: '0.16em',
+                    color: '#FFE08A',
+                  }}
+                >
+                  {spec.reference}
+                </span>
+              </div>
             </div>
           </div>
         )}
 
-        {/* ACT 3: "TO SAY IT SIMPLY..." 3D ARCHITECTURAL PORTAL + TAKEAWAY */}
+        {/* ACT 3: "TO SAY IT SIMPLY..." 3D ARCHITECTURAL PORTAL + FOLLOW CTA */}
         {inAct3 && activeSimply && (
           <div style={{ position: 'absolute', inset: 0, opacity: act3Op }}>
             <MonoTag
               text="TO SAY IT SIMPLY"
               x={540}
-              y={246}
-              opacity={0.94}
+              y={248}
+              opacity={0.96}
               color={NUR_THEME.emerald}
-              size={17}
+              size={20}
             />
 
             <ParticlePhysicsCanvas
@@ -766,7 +794,7 @@ export const HadithBreakdownView: React.FC<{
               frame={frame}
               startFrame={simplyStart}
               energy={energy}
-              centerY={510}
+              centerY={500}
             />
 
             <ArchitecturalArch3D
@@ -781,14 +809,14 @@ export const HadithBreakdownView: React.FC<{
               key={activeSimplyIdx}
               style={{
                 position: 'absolute',
-                top: '835px',
-                left: '84px',
-                right: '84px',
+                top: '815px',
+                left: '74px',
+                right: '74px',
                 opacity: interpolate(
                   frame,
                   [
                     activeSimply.startFrame - 2,
-                    activeSimply.startFrame + 8,
+                    activeSimply.startFrame + 7,
                     activeSimply.endFrame - 5,
                     activeSimply.endFrame + 2,
                   ],
@@ -801,11 +829,11 @@ export const HadithBreakdownView: React.FC<{
                 style={{
                   textAlign: 'center',
                   fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '15px',
+                  fontSize: '17px',
                   fontWeight: 700,
                   letterSpacing: '0.22em',
                   color: toneHex(activeSimply.tone),
-                  marginBottom: '18px',
+                  marginBottom: '16px',
                 }}
               >
                 {activeSimply.label}
@@ -818,22 +846,23 @@ export const HadithBreakdownView: React.FC<{
                 endFrame={activeSimply.endFrame}
                 highlightWords={activeSimply.highlightWords ?? goldList}
                 tone={activeSimply.tone}
-                fontSize={52}
+                fontSize={56}
+                baseOpacity={0.54}
               />
             </div>
 
-            {/* Follow for Part XX badge */}
+            {/* Follow CTA pill anchored cleanly before Outro */}
             <div
               style={{
                 position: 'absolute',
-                top: '1220px',
+                top: '1215px',
                 left: 0,
                 right: 0,
                 display: 'flex',
                 justifyContent: 'center',
                 opacity: interpolate(
                   frame,
-                  [Math.max(simplyStart + 15, timings.outroStartFrame - 55), Math.max(simplyStart + 28, timings.outroStartFrame - 40)],
+                  [Math.max(simplyStart + 18, timings.outroStartFrame - 75), Math.max(simplyStart + 32, timings.outroStartFrame - 58)],
                   [0, 1],
                   { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
                 ),
@@ -841,74 +870,20 @@ export const HadithBreakdownView: React.FC<{
             >
               <div
                 style={{
-                  padding: '12px 28px',
+                  padding: '13px 30px',
                   borderRadius: '999px',
-                  background: 'rgba(12, 75, 63, 0.52)',
+                  background: 'rgba(12, 75, 63, 0.56)',
                   border: `1.5px solid ${NUR_THEME.gold}`,
                   boxShadow: `0 0 28px ${NUR_THEME.emeraldGlow}`,
                   fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '16px',
+                  fontSize: '17px',
                   fontWeight: 700,
-                  letterSpacing: '0.18em',
+                  letterSpacing: '0.14em',
                   color: '#FFE08A',
                 }}
               >
-                {plan.followTag || `FOLLOW FOR PART ${String(plan.partNumber + 1).padStart(2, '0')} • ${spec.reference}`}
+                {plan.followTag || 'FOLLOW NŪR ISLAMIC AI • DAILY HADITH BREAKDOWNS'}
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* LEGACY FALLBACK SUMMARY CARD (for backward-compatible specs without simplyBeats) */}
-        {inLegacySummary && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              opacity: legacySummaryOp,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '240px 88px 340px',
-              textAlign: 'center',
-            }}
-          >
-            <div
-              style={{
-                fontFamily: "'Cormorant Upright', Georgia, serif",
-                fontWeight: 700,
-                fontSize: spec.hadithText.length > 155 ? '42px' : '48px',
-                lineHeight: 1.34,
-                color: NUR_THEME.ivory,
-                maxWidth: '880px',
-              }}
-            >
-              “
-              {fullTokens.map((tok, i) => {
-                const clean = tok.toLowerCase().replace(/[^a-z0-9]/g, '');
-                const isBlue = blueList.some(
-                  (e) => clean === e.toLowerCase().replace(/[^a-z0-9]/g, ''),
-                );
-                const isGold =
-                  !isBlue &&
-                  goldList.some((e) => clean === e.toLowerCase().replace(/[^a-z0-9]/g, ''));
-                return (
-                  <span
-                    key={i}
-                    style={{
-                      color: isBlue
-                        ? NUR_THEME.slateBlue
-                        : isGold
-                          ? '#FFE08A'
-                          : NUR_THEME.ivory,
-                    }}
-                  >
-                    {tok}{' '}
-                  </span>
-                );
-              })}
-              ”
             </div>
           </div>
         )}
