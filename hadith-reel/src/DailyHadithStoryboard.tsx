@@ -710,9 +710,26 @@ export const DailyHadithStoryboard: React.FC<DailyHadithProps> = ({
           <Sequence from={Math.max(8, spec.breakdown.simplyStartFrame - 8)} durationInFrames={28}>
             <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.26} />
           </Sequence>
-          <Sequence from={Math.max(10, spec.breakdown.simplyStartFrame + 10)} durationInFrames={42}>
-            <Audio src={staticFile('audio/sfx_shimmer_open.wav')} volume={0.24} />
-          </Sequence>
+          {(spec.breakdown.simplyBeats ?? [])
+            .filter((b) => b.visual === 'strike_myth' || b.visual === 'lock_mirror')
+            .map((b, i) => (
+              <Sequence key={`sb-imp-${i}`} from={Math.max(2, b.startFrame + 6)} durationInFrames={30}>
+                <Audio src={staticFile('audio/sfx_impact_deep.wav')} volume={0.24} />
+              </Sequence>
+            ))}
+          {(spec.breakdown.simplyBeats ?? [])
+            .filter(
+              (b) =>
+                b.visual === 'arch_unlock' ||
+                b.visual === 'pause_calm' ||
+                b.visual === 'truth_rise' ||
+                b.visual === 'seed_bloom',
+            )
+            .map((b, i) => (
+              <Sequence key={`sb-shm-${i}`} from={Math.max(2, b.startFrame + 6)} durationInFrames={42}>
+                <Audio src={staticFile('audio/sfx_shimmer_open.wav')} volume={0.24} />
+              </Sequence>
+            ))}
           <Sequence from={Math.max(12, timings.outroStartFrame - 8)} durationInFrames={28}>
             <Audio src={staticFile('audio/sfx_whoosh_soft.wav')} volume={0.25} />
           </Sequence>

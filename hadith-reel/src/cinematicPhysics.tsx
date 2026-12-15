@@ -803,3 +803,105 @@ export const TurbulentWaveCanvas: React.FC<{
     />
   );
 };
+
+/**
+ * Self-Mastery & Pause Physics Visualizer:
+ * Scattered outer turbulent particles spiral inward and damp into serene concentric
+ * golden-emerald orbital rings around a calm luminous Rub el Hizb core.
+ */
+export const HarmonicPauseOrb: React.FC<{
+  frame: number;
+  startFrame: number;
+  energy: number;
+  centerY?: number;
+}> = ({ frame, startFrame, energy, centerY = 500 }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, 1080, 900);
+    const localF = Math.max(0, frame - startFrame);
+    const tSec = localF / 30;
+    const calm = 1 - Math.exp(-tSec * 1.45); // 0 -> 1 smooth calming convergence
+    const rand = seededRandom(6114);
+
+    // Subtle breathing aura at center
+    const corePulse = 78 + Math.sin(tSec * 2.2) * 10 + energy * 16;
+    const g = ctx.createRadialGradient(540, centerY, 8, 540, centerY, corePulse * 2.1);
+    g.addColorStop(0, `rgba(255, 232, 165, ${0.42 + calm * 0.45})`);
+    g.addColorStop(0.45, `rgba(127, 221, 185, ${0.18 + calm * 0.22})`);
+    g.addColorStop(1, 'rgba(12, 75, 63, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(540, centerY, corePulse * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3 concentric orbital equilibrium rings settling in radius & rotation speed
+    [102, 148, 198].forEach((targetR, idx) => {
+      const wobble = (1 - calm) * Math.sin(tSec * (9 - idx * 2) + idx) * 26;
+      const r = targetR + wobble + Math.sin(tSec * 1.8 + idx) * 4;
+      ctx.strokeStyle =
+        idx === 0
+          ? `rgba(255, 224, 138, ${0.45 + calm * 0.45})`
+          : idx === 1
+            ? `rgba(127, 221, 185, ${0.32 + calm * 0.38})`
+            : `rgba(228, 193, 115, ${0.22 + calm * 0.28})`;
+      ctx.lineWidth = idx === 0 ? 2.6 : 1.6;
+      ctx.beginPath();
+      ctx.arc(540, centerY, r, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    // 64 particles spiraling from erratic outer chaos into calm circular harmony
+    for (let i = 0; i < 64; i++) {
+      const a0 = rand() * Math.PI * 2;
+      const chaosR = 190 + rand() * 140;
+      const orbitR = 102 + (i % 3) * 46;
+      const speed = (1 - calm) * 1.9 + 0.35;
+      const angle = a0 + tSec * speed * (i % 2 === 0 ? 1 : -0.6);
+      const jitter = (1 - calm) * Math.sin(tSec * 12 + i) * 24;
+      const r = chaosR * (1 - calm) + orbitR * calm + jitter;
+      const px = 540 + Math.cos(angle) * r;
+      const py = centerY + Math.sin(angle) * r;
+
+      const isCalm = calm > 0.35;
+      ctx.fillStyle =
+        i % 4 === 0 && !isCalm
+          ? `rgba(248, 113, 113, ${(1 - calm) * 0.85})`
+          : i % 3 === 0
+            ? `rgba(127, 221, 185, ${0.45 + calm * 0.45})`
+            : `rgba(255, 224, 138, ${0.45 + calm * 0.5})`;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2 + calm * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center Rub el Hizb octagram emblem locking cleanly into stillness
+    const rot = (1 - calm) * 0.55 + tSec * 0.14;
+    const box = 46 + calm * 8;
+    ctx.save();
+    ctx.translate(540, centerY);
+    ctx.strokeStyle = `rgba(255, 224, 138, ${0.5 + calm * 0.48})`;
+    ctx.lineWidth = 2.4;
+    for (const extraRot of [0, Math.PI / 4]) {
+      ctx.save();
+      ctx.rotate(rot + extraRot);
+      ctx.strokeRect(-box, -box, box * 2, box * 2);
+      ctx.restore();
+    }
+    ctx.restore();
+  }, [frame, startFrame, energy, centerY]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={1080}
+      height={900}
+      style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}
+    />
+  );
+};

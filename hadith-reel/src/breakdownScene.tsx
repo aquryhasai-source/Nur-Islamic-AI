@@ -5,6 +5,7 @@ import {
   CinematicCameraStage,
   ElasticVaultLock,
   HarmonicBalanceScale,
+  HarmonicPauseOrb,
   ParticlePhysicsCanvas,
   TurbulentWaveCanvas,
 } from './cinematicPhysics';
@@ -219,6 +220,15 @@ const ClauseVisualGraphic: React.FC<{
         />
       )}
 
+      {visual === 'pause_calm' && (
+        <HarmonicPauseOrb
+          frame={frame}
+          startFrame={startFrame}
+          energy={energy}
+          centerY={cy + 20}
+        />
+      )}
+
       <svg width="1080" height="720" style={{ position: 'absolute', left: 0, top: 0 }}>
         {visual === 'open_flow' && (
           <g>
@@ -328,7 +338,18 @@ const KineticWordLine: React.FC<{
   tone: BreakdownClause['tone'];
   fontSize?: number;
   baseOpacity?: number;
-}> = ({ text, frame, startFrame, endFrame, highlightWords, tone, fontSize = 58, baseOpacity = 0.52 }) => {
+  wordFrames?: number[];
+}> = ({
+  text,
+  frame,
+  startFrame,
+  endFrame,
+  highlightWords,
+  tone,
+  fontSize = 58,
+  baseOpacity = 0.52,
+  wordFrames,
+}) => {
   const hColor = toneHex(tone);
   const tokens = text.split(' ');
   const span = Math.max(18, endFrame - startFrame - 6);
@@ -350,12 +371,15 @@ const KineticWordLine: React.FC<{
         const isHighlighted = highlightWords.some(
           (h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, ''),
         );
-        const wStart = startFrame + (i / Math.max(1, tokens.length)) * span;
-        const wOp = interpolate(frame, [wStart, wStart + 6], [baseOpacity, 1], {
+        const wStart =
+          wordFrames && wordFrames[i] !== undefined
+            ? wordFrames[i]
+            : startFrame + (i / Math.max(1, tokens.length)) * span;
+        const wOp = interpolate(frame, [wStart, wStart + 5], [baseOpacity, 1], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
         });
-        const wLift = interpolate(frame, [wStart, wStart + 7], [7, 0], {
+        const wLift = interpolate(frame, [wStart, wStart + 6], [7, 0], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
         });
@@ -586,6 +610,7 @@ export const HadithBreakdownView: React.FC<{
                 tone="gold"
                 fontSize={62}
                 baseOpacity={0.55}
+                wordFrames={plan.hookWordFrames}
               />
             </div>
           </div>
@@ -719,8 +744,11 @@ export const HadithBreakdownView: React.FC<{
                           !isBlue &&
                           (cl.highlightWords.some((h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, '')) ||
                             goldList.some((h) => clean === h.toLowerCase().replace(/[^a-z0-9]/g, '')));
-                        const wStart = cl.startFrame + (tIdx / Math.max(1, tokens.length)) * span;
-                        const wOp = interpolate(frame, [wStart, wStart + 6], [0.54, 1], {
+                        const wStart =
+                          cl.wordFrames && cl.wordFrames[tIdx] !== undefined
+                            ? cl.wordFrames[tIdx]
+                            : cl.startFrame + (tIdx / Math.max(1, tokens.length)) * span;
+                        const wOp = interpolate(frame, [wStart, wStart + 5], [0.54, 1], {
                           extrapolateLeft: 'clamp',
                           extrapolateRight: 'clamp',
                         });
@@ -777,39 +805,55 @@ export const HadithBreakdownView: React.FC<{
           </div>
         )}
 
-        {/* ACT 3: "TO SAY IT SIMPLY..." 3D ARCHITECTURAL PORTAL + FOLLOW CTA */}
+        {/* ACT 3: "TO SAY IT SIMPLY..." MATCHED VISUAL + BREAKDOWN + FOLLOW CTA */}
         {inAct3 && activeSimply && (
           <div style={{ position: 'absolute', inset: 0, opacity: act3Op }}>
             <MonoTag
               text="TO SAY IT SIMPLY"
               x={540}
-              y={248}
+              y={244}
               opacity={0.96}
               color={NUR_THEME.emerald}
               size={20}
             />
 
-            <ParticlePhysicsCanvas
-              mode="portal_surge"
-              frame={frame}
-              startFrame={simplyStart}
-              energy={energy}
-              centerY={500}
-            />
-
-            <ArchitecturalArch3D
-              frame={frame}
-              fps={fps}
-              startFrame={simplyStart}
-              energy={energy}
-              openProgress={doorOpen}
-            />
+            {activeSimply.visual === 'arch_unlock' ? (
+              <>
+                <ParticlePhysicsCanvas
+                  mode="portal_surge"
+                  frame={frame}
+                  startFrame={simplyStart}
+                  energy={energy}
+                  centerY={500}
+                />
+                <ArchitecturalArch3D
+                  frame={frame}
+                  fps={fps}
+                  startFrame={simplyStart}
+                  energy={energy}
+                  openProgress={doorOpen}
+                />
+              </>
+            ) : (
+              <ClauseVisualGraphic
+                visual={activeSimply.visual}
+                tone={activeSimply.tone}
+                label={activeSimply.label}
+                clauseIdx={Math.max(0, activeSimplyIdx)}
+                frame={frame}
+                fps={fps}
+                startFrame={activeSimply.startFrame}
+                endFrame={activeSimply.endFrame}
+                energy={energy}
+                showIndex={false}
+              />
+            )}
 
             <div
               key={activeSimplyIdx}
               style={{
                 position: 'absolute',
-                top: '815px',
+                top: activeSimply.visual === 'arch_unlock' ? '815px' : '740px',
                 left: '74px',
                 right: '74px',
                 opacity: interpolate(
@@ -817,7 +861,7 @@ export const HadithBreakdownView: React.FC<{
                   [
                     activeSimply.startFrame - 2,
                     activeSimply.startFrame + 7,
-                    activeSimply.endFrame - 5,
+                    activeSimply.endFrame - 4,
                     activeSimply.endFrame + 2,
                   ],
                   [0, 1, 1, activeSimplyIdx === simplyBeats.length - 1 ? 1 : 0],
@@ -825,19 +869,21 @@ export const HadithBreakdownView: React.FC<{
                 ),
               }}
             >
-              <div
-                style={{
-                  textAlign: 'center',
-                  fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '17px',
-                  fontWeight: 700,
-                  letterSpacing: '0.22em',
-                  color: toneHex(activeSimply.tone),
-                  marginBottom: '16px',
-                }}
-              >
-                {activeSimply.label}
-              </div>
+              {activeSimply.visual === 'arch_unlock' && (
+                <div
+                  style={{
+                    textAlign: 'center',
+                    fontFamily: "'JetBrains Mono', monospace",
+                    fontSize: '17px',
+                    fontWeight: 700,
+                    letterSpacing: '0.22em',
+                    color: toneHex(activeSimply.tone),
+                    marginBottom: '16px',
+                  }}
+                >
+                  {activeSimply.label}
+                </div>
+              )}
 
               <KineticWordLine
                 text={activeSimply.text}
@@ -848,42 +894,58 @@ export const HadithBreakdownView: React.FC<{
                 tone={activeSimply.tone}
                 fontSize={56}
                 baseOpacity={0.54}
+                wordFrames={activeSimply.wordFrames}
               />
             </div>
 
-            {/* Follow CTA pill anchored cleanly before Outro */}
+            {/* Follow CTA pill — dims softly until spoken, then glows gold */}
             <div
               style={{
                 position: 'absolute',
-                top: '1215px',
-                left: 0,
-                right: 0,
+                top: '1185px',
+                left: '70px',
+                right: '70px',
                 display: 'flex',
-                justifyContent: 'center',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '14px',
                 opacity: interpolate(
                   frame,
-                  [Math.max(simplyStart + 18, timings.outroStartFrame - 75), Math.max(simplyStart + 32, timings.outroStartFrame - 58)],
+                  [
+                    Math.max(simplyStart + 18, (plan.followStartFrame ?? timings.outroStartFrame - 90) - 18),
+                    Math.max(simplyStart + 28, (plan.followStartFrame ?? timings.outroStartFrame - 90) - 2),
+                  ],
                   [0, 1],
                   { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
                 ),
               }}
             >
-              <div
-                style={{
-                  padding: '13px 30px',
-                  borderRadius: '999px',
-                  background: 'rgba(12, 75, 63, 0.56)',
-                  border: `1.5px solid ${NUR_THEME.gold}`,
-                  boxShadow: `0 0 28px ${NUR_THEME.emeraldGlow}`,
-                  fontFamily: "'JetBrains Mono', monospace",
-                  fontSize: '17px',
-                  fontWeight: 700,
-                  letterSpacing: '0.14em',
-                  color: '#FFE08A',
-                }}
-              >
-                {plan.followTag || 'FOLLOW NŪR ISLAMIC AI • DAILY HADITH BREAKDOWNS'}
-              </div>
+              {(() => {
+                const fStart = plan.followStartFrame ?? Math.max(simplyStart + 30, timings.outroStartFrame - 90);
+                const fActive = frame >= fStart - 4;
+                return (
+                  <div
+                    style={{
+                      padding: '15px 34px',
+                      borderRadius: '999px',
+                      background: fActive ? 'rgba(12, 75, 63, 0.78)' : 'rgba(12, 75, 63, 0.42)',
+                      border: `1.8px solid ${fActive ? NUR_THEME.goldLight : NUR_THEME.gold}`,
+                      boxShadow: fActive
+                        ? `0 0 36px ${NUR_THEME.goldGlow}`
+                        : `0 0 18px ${NUR_THEME.emeraldGlow}`,
+                      fontFamily: "'JetBrains Mono', monospace",
+                      fontSize: '18px',
+                      fontWeight: 700,
+                      letterSpacing: '0.14em',
+                      color: fActive ? '#FFF3C4' : '#FFE08A',
+                      transform: `scale(${fActive ? 1.03 : 1})`,
+                      textAlign: 'center',
+                    }}
+                  >
+                    {plan.followTag || 'FOLLOW NŪR ISLAMIC AI • DAILY HADITH BREAKDOWNS'}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}

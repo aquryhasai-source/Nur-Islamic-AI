@@ -28,6 +28,7 @@ export type ClauseVisualType =
   | 'measure_cap'
   | 'lock_mirror'
   | 'arch_unlock'
+  | 'pause_calm'
   | 'strike_myth'
   | 'truth_rise'
   | 'number_node'
@@ -42,6 +43,7 @@ export interface BreakdownClause {
   highlightWords: string[];
   startFrame: number;
   endFrame: number;
+  wordFrames?: number[];
 }
 
 export interface SimplyBeat {
@@ -52,6 +54,7 @@ export interface SimplyBeat {
   highlightWords?: string[];
   startFrame: number;
   endFrame: number;
+  wordFrames?: number[];
 }
 
 export interface HadithBreakdownPlan {
@@ -60,6 +63,7 @@ export interface HadithBreakdownPlan {
   hookSubtitle: string;
   hookHeadline?: string;
   hookVisual?: ClauseVisualType;
+  hookWordFrames?: number[];
   pivotTag?: string;
   chapterLabel?: string;
   arabicExcerpt?: string;
@@ -67,6 +71,8 @@ export interface HadithBreakdownPlan {
   summaryStartFrame: number;
   hadithHoldEndFrame?: number;
   simplyStartFrame?: number;
+  followStartFrame?: number;
+  followEndFrame?: number;
   followTag?: string;
   outroPrompt?: string;
   outroClosing?: string;

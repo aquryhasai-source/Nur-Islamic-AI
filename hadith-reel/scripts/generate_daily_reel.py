@@ -71,6 +71,7 @@ CLAUSE_VISUALS = (
     "measure_cap",
     "lock_mirror",
     "arch_unlock",
+    "pause_calm",
     "strike_myth",
     "truth_rise",
     "number_node",
@@ -400,7 +401,7 @@ def _build_episode_narrative(hadith_text: str, part_number: int, hook_subtitle: 
             {
                 "text": "True strength is pausing and mastering yourself before a single word slips.",
                 "label": "SELF-MASTERY",
-                "visual": "arch_unlock",
+                "visual": "pause_calm",
                 "tone": "gold",
                 "highlightWords": ["strength", "pausing", "mastering"],
             },
@@ -591,7 +592,7 @@ ACT 3 ("To say it simply..."): 2-3 punchy everyday breakdown sentences explainin
 
 For every clause and simplyBeat pick:
   - label: 2-3 uppercase words
-  - visual: one of {list(CLAUSE_VISUALS)}
+  - visual: one of {list(CLAUSE_VISUALS)} (use "arch_unlock" ONLY for opening doors/gates/opportunities; use "pause_calm" for anger/patience/self-control/calmness)
   - tone: "gold" | "blue" | "emerald"
   - highlightWords: 1-3 exact words inside that sentence.
 
@@ -942,6 +943,60 @@ def extract_audio_energy(mp3_path: str, total_frames: int) -> list[float]:
     return smoothed
 
 
+def align_sentence_word_frames(
+    words: list[dict],
+    text: str,
+    start_idx: int,
+    end_idx: int,
+    fallback_start: int,
+    fallback_end: int,
+) -> list[int]:
+    """Return exact Whisper start_frame for each whitespace-delimited token in text."""
+    tokens = text.split()
+    n = len(tokens)
+    if n == 0:
+        return []
+    span = max(8, fallback_end - fallback_start)
+    if not words or start_idx >= len(words):
+        return [fallback_start + round((i / n) * span) for i in range(n)]
+
+    bound = min(len(words), max(start_idx + 1, end_idx))
+    matched: list[int | None] = [None] * n
+    cursor = start_idx
+
+    for ti, tok in enumerate(tokens):
+        clean_tok = re.sub(r"[^a-z0-9]", "", tok.lower())
+        if not clean_tok:
+            continue
+        # Bounded lookahead so one missed token never swallows the rest of the window
+        look_limit = min(bound, cursor + 5)
+        for wi in range(cursor, look_limit):
+            w_clean = re.sub(r"[^a-z0-9]", "", words[wi]["word"].lower())
+            if _word_match(w_clean, clean_tok):
+                matched[ti] = words[wi]["start_frame"]
+                cursor = wi + 1
+                break
+
+    # Fill any gaps by linear interpolation between aligned neighbors
+    out: list[int] = [0] * n
+    for i in range(n):
+        if matched[i] is not None:
+            out[i] = matched[i]  # type: ignore[assignment]
+            continue
+        prev_i = max((j for j in range(i) if matched[j] is not None), default=-1)
+        next_i = min((j for j in range(i + 1, n) if matched[j] is not None), default=-1)
+        if prev_i >= 0 and next_i > prev_i:
+            ratio = (i - prev_i) / (next_i - prev_i)
+            out[i] = round(matched[prev_i] + ratio * (matched[next_i] - matched[prev_i]))  # type: ignore[operator]
+        elif prev_i >= 0:
+            out[i] = min(fallback_end, matched[prev_i] + (i - prev_i) * 4)  # type: ignore[operator]
+        elif next_i >= 0:
+            out[i] = max(fallback_start, matched[next_i] - (next_i - i) * 4)  # type: ignore[operator]
+        else:
+            out[i] = fallback_start + round((i / n) * span)
+    return out
+
+
 def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> dict:
     model = WhisperModel("base", device="cpu", compute_type="int8")
     segments, info = model.transcribe(mp3_path, word_timestamps=True)
@@ -1006,14 +1061,16 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
         else hadith_end + 14
     )
 
-    # Align each breakdown clause inside Act 2
+    # Align each breakdown clause inside Act 2 + per-word Whisper timestamps
     breakdown = sb["breakdown"]
     clauses = breakdown["clauses"]
+    clause_word_indices: list[int] = []
     cursor = idx2
     for i, cl in enumerate(clauses):
         cl_words = cl["text"].split()
         if i == 0:
             cl["startFrame"] = hadith_start
+            clause_word_indices.append(idx2)
         else:
             next_idx, sf = find_phrase_frame(
                 words,
@@ -1023,9 +1080,16 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
             )
             cursor = max(cursor, next_idx)
             cl["startFrame"] = sf
+            clause_word_indices.append(cursor)
     for i in range(len(clauses) - 1):
         clauses[i]["endFrame"] = max(clauses[i]["startFrame"] + 15, clauses[i + 1]["startFrame"] - 1)
     clauses[-1]["endFrame"] = max(clauses[-1]["startFrame"] + 20, hadith_finish_frame + 1)
+    for i, cl in enumerate(clauses):
+        w_start_i = clause_word_indices[i]
+        w_end_i = clause_word_indices[i + 1] if i + 1 < len(clauses) else simply_idx
+        cl["wordFrames"] = align_sentence_word_frames(
+            words, cl["text"], w_start_i, w_end_i, cl["startFrame"], cl["endFrame"]
+        )
 
     # Align Act 3 ("To say it simply...") beats directly to Whisper words
     simply_beats = breakdown.get("simplyBeats") or []
@@ -1041,7 +1105,19 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
         min(len(words) - 1, follow_idx + 2),
         max(follow_start + 35, audio_end_frame - 95),
     )
+    simply_speech_end = (
+        words[follow_idx - 1]["end_frame"]
+        if follow_idx > simply_idx and follow_idx - 1 < len(words)
+        else max(simply_start + 40, follow_start - 4)
+    )
+    follow_speech_end = (
+        words[visit_idx - 1]["end_frame"]
+        if visit_idx > follow_idx and visit_idx - 1 < len(words)
+        else max(follow_start + 30, visit_start - 4)
+    )
+
     sb_cursor = simply_idx
+    sb_word_indices: list[int] = []
     for i, beat in enumerate(simply_beats):
         b_words = beat["text"].split()
         if i == 0:
@@ -1053,15 +1129,17 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
             )
             sb_cursor = max(simply_idx, next_idx)
             beat["startFrame"] = simply_start
+            sb_word_indices.append(sb_cursor)
         else:
             next_idx, sf = find_phrase_frame(
                 words,
                 b_words[:3],
                 sb_cursor,
-                simply_start + round((i / max(1, len(simply_beats))) * max(30, follow_start - simply_start)),
+                simply_start + round((i / max(1, len(simply_beats))) * max(30, simply_speech_end - simply_start)),
             )
             sb_cursor = max(sb_cursor, next_idx)
             beat["startFrame"] = sf
+            sb_word_indices.append(sb_cursor)
     for i in range(len(simply_beats) - 1):
         simply_beats[i]["endFrame"] = max(
             simply_beats[i]["startFrame"] + 16,
@@ -1069,21 +1147,31 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
         )
     if simply_beats:
         simply_beats[-1]["endFrame"] = max(
-            simply_beats[-1]["startFrame"] + 24,
-            visit_start - 2,
+            simply_beats[-1]["startFrame"] + 20,
+            simply_speech_end + 2,
+        )
+    for i, beat in enumerate(simply_beats):
+        w_start_i = sb_word_indices[i]
+        w_end_i = sb_word_indices[i + 1] if i + 1 < len(simply_beats) else follow_idx
+        beat["wordFrames"] = align_sentence_word_frames(
+            words, beat["text"], w_start_i, w_end_i, beat["startFrame"], beat["endFrame"]
         )
 
     intro_end = max(25, hook_end - 2)
     hadith_hold_end = max(clauses[-1]["endFrame"] + 10, simply_start - 2)
     summary_start = hadith_hold_end
-    # Outro begins right at "Visit nurislamicai.app..." and holds through "Indeed, Allah knows best." + 1.5s
     outro_start = max(summary_start + 40, visit_start - 4)
     total_frames = max(audio_end_frame + 42, outro_start + OUTRO_FRAMES)
 
+    breakdown["hookWordFrames"] = align_sentence_word_frames(
+        words, sb["hookLine"], 0, idx, 0, max(12, hook_end - 2)
+    )
     breakdown["introEndFrame"] = intro_end
     breakdown["hadithHoldEndFrame"] = hadith_hold_end
     breakdown["summaryStartFrame"] = summary_start
     breakdown["simplyStartFrame"] = simply_start
+    breakdown["followStartFrame"] = follow_start
+    breakdown["followEndFrame"] = follow_speech_end
 
     audio_energy = extract_audio_energy(mp3_path, total_frames)
 
