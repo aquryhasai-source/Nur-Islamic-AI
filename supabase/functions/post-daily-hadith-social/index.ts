@@ -101,6 +101,10 @@ function sleep(ms: number) {
 
 // Instagram Reels: create container -> poll status_code -> publish
 async function postInstagramReel(videoUrl: string, caption: string) {
+  // Act 1 hook runs until hookEndFrame (~117f at FPS = 30; fade-out starts at hookEndFrame - 12).
+  // Frame 75 (2500 ms at 30 fps) lands after hookSpring settles (~frame 18) while the "DID YOU KNOW?"
+  // pill and hook headline are fully visible, and fits inside the 5000 ms static card fallback.
+  const thumbOffsetMs = 2500;
   const createRes = await fetch(`${GRAPH}/${IG_USER_ID}/media`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -108,6 +112,7 @@ async function postInstagramReel(videoUrl: string, caption: string) {
       media_type: "REELS",
       video_url: videoUrl,
       caption,
+      thumb_offset: thumbOffsetMs,
       access_token: PAGE_ACCESS_TOKEN,
     }),
   });
@@ -248,18 +253,25 @@ Deno.serve(async (req) => {
       }
       videoUrl = reelData.video_url;
     }
-    const caption = `${hadith.hadith_text}\n\n— ${hadith.reference}\n\n#Hadith #Islam #DailyHadith #NurIslamicAI`;
+    const baseHeader = `${hadith.hadith_text}\n\n— ${hadith.reference}`;
+    const hashtags = "#Hadith #Islam #DailyHadith #NurIslamicAI";
+    const igCta =
+      "Ask NŪR your Islamic questions, with Quran and Hadith references → link in bio (nurislamicai.app)";
+    const fbCta =
+      "Ask NŪR your Islamic questions, with Quran and Hadith references → https://nurislamicai.app";
+    const igCaption = `${baseHeader}\n\n${igCta}\n\n${hashtags}`;
+    const fbCaption = `${baseHeader}\n\n${fbCta}\n\n${hashtags}`;
 
     const results: Record<string, unknown> = {};
 
     try {
-      results.facebook = await postFacebookReel(videoUrl, caption);
+      results.facebook = await postFacebookReel(videoUrl, fbCaption);
     } catch (err) {
       results.facebook = { error: String(err) };
     }
 
     try {
-      results.instagram = await postInstagramReel(videoUrl, caption);
+      results.instagram = await postInstagramReel(videoUrl, igCaption);
     } catch (err) {
       results.instagram = { error: String(err) };
     }
