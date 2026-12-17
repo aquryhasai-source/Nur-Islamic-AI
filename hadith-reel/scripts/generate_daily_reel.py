@@ -345,8 +345,8 @@ def _build_hook_subtitle(hadith_text: str) -> str:
 
 
 FOLLOW_SPOKEN = "Follow Noor Islamic AI for more daily Hadith breakdowns."
-OUTRO_SPOKEN = "Visit noor islamic a i dot app for any Islam related questions. Indeed, Allah knows best."
-OUTRO_PROMPT_TEXT = "Visit nurislamicai.app for any Islam-related questions."
+OUTRO_SPOKEN = "Ask Noor your Islamic questions. Link in bio: noor islamic a i dot app. Indeed, Allah knows best."
+OUTRO_PROMPT_TEXT = "Ask NŪR your Islamic questions. Link in bio: nurislamicai.app"
 OUTRO_CLOSING_TEXT = "Indeed, Allah knows best."
 
 
@@ -853,6 +853,8 @@ def _word_match(spoken: str, target: str) -> bool:
         return True
     if spoken in ("nur", "noor", "new", "nour", "your") and target == "noor":
         return True
+    if spoken.startswith(("norislamic", "noorislamic", "nurislamic", "nrislamic")) and target == "noor":
+        return True
     if target == "give" and spoken == "given":
         return True
     if target == "lest" and spoken in ("less", "last"):
@@ -1023,6 +1025,8 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
             w["word"] = "Rizq" + (w["word"][-1] if w["word"][-1] in ".,!?" else "")
         elif clean == "cost" and "costs" in sb["hookLine"].lower():
             w["word"] = "costs"
+        elif clean in ("norislamic", "noorislamic", "nurislamic"):
+            w["word"] = "Noor Islamic"
 
     audio_end_frame = words[-1]["end_frame"] if words else int(round(info.duration * FPS))
     total_audio_frames = max(audio_end_frame, int(round(info.duration * FPS)))
@@ -1101,8 +1105,8 @@ def build_props(hadith: dict, sb: dict, mp3_path: str, rel_audio_path: str) -> d
     )
     visit_idx, visit_start = find_phrase_frame(
         words,
-        ["visit", "noor"],
-        min(len(words) - 1, follow_idx + 2),
+        ["ask", "noor"],
+        min(len(words) - 1, follow_idx + 5),
         max(follow_start + 35, audio_end_frame - 95),
     )
     simply_speech_end = (

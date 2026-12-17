@@ -432,15 +432,16 @@ export const HadithBreakdownView: React.FC<{
     impulseFrames.push(plan.simplyStartFrame + 10);
   }
 
-  // Act 1: Hook ("Did you know? ...")
+  // Act 1: Hook ("Did you know? ...") — start at full opacity so frame 0 is a crisp thumbnail
   const inAct1 = frame < plan.introEndFrame;
   const act1Op = interpolate(
     frame,
-    [0, 8, Math.max(12, plan.introEndFrame - 10), Math.max(14, plan.introEndFrame - 2)],
-    [0, 1, 1, 0],
+    [Math.max(12, plan.introEndFrame - 10), Math.max(14, plan.introEndFrame - 2)],
+    [1, 0],
     { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
   );
-  const hookSpring = animSpring(frame, 3, fps, 14);
+  const hookSpring = animSpring(frame, 0, fps, 14);
+  const hookScale = interpolate(hookSpring, [0, 1], [0.88, 1]);
 
   // Pivot tag ("Our Prophet ﷺ once said")
   const inPivot =
@@ -580,7 +581,7 @@ export const HadithBreakdownView: React.FC<{
                 right: 0,
                 display: 'flex',
                 justifyContent: 'center',
-                transform: `scale(${hookSpring})`,
+                transform: `scale(${hookScale})`,
               }}
             >
               <div
@@ -604,12 +605,12 @@ export const HadithBreakdownView: React.FC<{
               <KineticWordLine
                 text={plan.hookHeadline || plan.hookSubtitle}
                 frame={frame}
-                startFrame={6}
+                startFrame={0}
                 endFrame={Math.max(45, timings.hookEndFrame - 4)}
                 highlightWords={goldList.concat(['Did', 'you', 'know', 'Rizq', 'strength', 'strong', 'hard'])}
                 tone="gold"
                 fontSize={62}
-                baseOpacity={0.55}
+                baseOpacity={0.85}
                 wordFrames={plan.hookWordFrames}
               />
             </div>
