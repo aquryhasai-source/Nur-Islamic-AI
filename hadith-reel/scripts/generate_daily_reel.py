@@ -574,7 +574,7 @@ def generate_breakdown_via_llm(
     if openrouter_key:
         endpoint = "https://openrouter.ai/api/v1/chat/completions"
         api_key = openrouter_key
-        model = os.environ.get("STORYBOARD_MODEL", "google/gemini-flash-latest")
+        model = os.environ.get("STORYBOARD_MODEL", "~google/gemini-flash-latest")
     elif groq_key:
         endpoint = "https://api.groq.com/openai/v1/chat/completions"
         api_key = groq_key
