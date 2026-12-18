@@ -578,7 +578,7 @@ def generate_breakdown_via_llm(
     elif groq_key:
         endpoint = "https://api.groq.com/openai/v1/chat/completions"
         api_key = groq_key
-        model = os.environ.get("STORYBOARD_MODEL", "llama-3.3-70b-versatile")
+        model = os.environ.get("STORYBOARD_MODEL", "openai/gpt-oss-120b")
     else:
         return None
 
@@ -608,6 +608,7 @@ Return ONLY valid JSON:
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.3,
+        "max_tokens": 4000,
         "response_format": {"type": "json_object"},
     }).encode("utf-8")
 
