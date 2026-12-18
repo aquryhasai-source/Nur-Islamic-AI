@@ -618,6 +618,7 @@ Return ONLY valid JSON:
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "User-Agent": "nur-reel-generator/1.0",
         },
         method="POST",
     )
