@@ -634,7 +634,9 @@ export const HadithBreakdownView: React.FC<{
           >
             <div
               style={{
-                fontFamily: "'Cormorant Upright', Georgia, serif",
+                // Amiri is listed second so the browser falls back to it for U+FDFA (ﷺ),
+                // which Cormorant Upright does not contain.
+                fontFamily: "'Cormorant Upright', 'Amiri', Georgia, serif",
                 fontSize: '58px',
                 fontWeight: 700,
                 color: NUR_THEME.ivory,
