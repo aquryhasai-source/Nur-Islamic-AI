@@ -190,6 +190,22 @@ export function filterByConcepts<T extends { id: number; textEn: string; chapter
   return { kept, dropped: rows.length - kept.length };
 }
 
+/**
+ * What the concept step decided, in a form safe to store next to the logged question: the issue names, the keywords
+ * the model chose for each, and the keyword queries actually sent to the lexical search. Lets a retrieval miss be
+ * diagnosed (e.g. the model spelled a name differently from the English translation) without re-running it.
+ * Callers must only store this where the question itself may be stored (the same safe-to-log gate).
+ */
+export function conceptsForLog(c: Concepts | null, lexicalQueries: string[] = []) {
+  if (!c) return null;
+  return {
+    intent: c.intent,
+    issues: c.issues.map((i) => ({ name: i.name, keywords: i.keywords })),
+    semantic_query: c.semanticQuery,
+    lexical_queries: lexicalQueries,
+  };
+}
+
 /** Maps the concept intent onto the analysis intent used by the rest of nur-proxy. */
 export function intentFromConcepts(c: Concepts): "fiqh_ruling" | "definition" | "history" | "personal" | null {
   switch (c.intent) {

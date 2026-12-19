@@ -133,3 +133,34 @@ test("isOnTopic: long report must be about the issue, not mention it in passing 
   // short verse: one occurrence is enough
   assert.ok(isOnTopic("And they made from their ornaments a calf - an image", null, stems));
 });
+
+// ── Concept logging ──────────────────────────────────────────────────────────────────────────────────────────────
+import { conceptsForLog } from "../concepts.ts";
+
+test("conceptsForLog: null when the concept step produced nothing", () => {
+  assert.equal(conceptsForLog(null), null);
+  assert.equal(conceptsForLog(null, ["zechariah"]), null);
+});
+
+test("conceptsForLog: keeps issue names, their keywords, the semantic query and the lexical queries run", () => {
+  const c = parseConcepts({
+    intent: "history",
+    issues: [{ name: "Prophet Zakariya", keywords: ["zakariya", "zachariah", "prophet"] }],
+    semantic_query: "The story of the prophet Zakariya in the Quran",
+  });
+  const log = conceptsForLog(c, buildLexicalQueries(c, "Who was prophet Zachariah?"));
+  assert.equal(log.intent, "history");
+  assert.equal(log.issues.length, 1);
+  assert.equal(log.issues[0].name, "Prophet Zakariya");
+  // "prophet" is a generic word and is stripped by parseConcepts; the spelling choices the model made stay visible.
+  assert.deepEqual(log.issues[0].keywords, ["zakariya", "zachariah"]);
+  assert.equal(log.semantic_query, "The story of the prophet Zakariya in the Quran");
+  assert.deepEqual(log.lexical_queries, ["zakariya zachariah"]);
+});
+
+test("conceptsForLog: output is plain JSON-serialisable data", () => {
+  const c = parseConcepts(filmModelOutput);
+  const log = conceptsForLog(c);
+  assert.deepEqual(JSON.parse(JSON.stringify(log)), log);
+  assert.deepEqual(log.lexical_queries, []);
+});

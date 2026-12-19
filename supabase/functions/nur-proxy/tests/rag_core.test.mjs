@@ -441,3 +441,33 @@ test("finalizeAnswer and extractFollowUps normalize fullwidth citation brackets"
     "Can you share another hadith?",
   ]);
 });
+
+// ── Generation failure vs. abstention (2026-12-18: replies cut off by the token cap came back empty and were shown
+// as "no reliable answer from NUR's verified sources") ─────────────────────────────────────────────────────────
+import { isUsableReply, MIN_USABLE_REPLY_CHARS } from "../rag_core.ts";
+
+test("isUsableReply: empty, whitespace and very short replies are generation failures", () => {
+  assert.equal(isUsableReply(""), false);
+  assert.equal(isUsableReply("   \n  "), false);
+  assert.equal(isUsableReply(null), false);
+  assert.equal(isUsableReply(undefined), false);
+  assert.equal(isUsableReply("x".repeat(MIN_USABLE_REPLY_CHARS - 1)), false);
+});
+
+test("isUsableReply: a real answer passes, and surrounding whitespace does not count toward the floor", () => {
+  assert.equal(isUsableReply("x".repeat(MIN_USABLE_REPLY_CHARS)), true);
+  assert.equal(isUsableReply("  " + "x".repeat(MIN_USABLE_REPLY_CHARS - 1) + "  "), false);
+  assert.equal(isUsableReply("Zakariya (peace be upon him) was a prophet who prayed for a child in old age. Allahu A'lam."), true);
+});
+
+test("an empty reply still abstains in finalizeAnswer, so the generate step must catch it first", () => {
+  const evidence = {
+    quran: [{ sourceId: "quran:3:38", surah: 3, ayah: 38, surahName: "Ali 'Imran", translationEn: "At that, Zechariah called upon his Lord" }],
+    hadith: [], scholarly: [],
+  };
+  const out = finalizeAnswer({ raw: "", evidence, claims: [], verdicts: null });
+  assert.equal(out.abstained, true);
+  assert.equal(out.text, ABSTAIN_TEXT);
+  // The floor finalizeAnswer applies and the floor isUsableReply applies are the same number.
+  assert.equal(isUsableReply("x".repeat(MIN_USABLE_REPLY_CHARS)), true);
+});
