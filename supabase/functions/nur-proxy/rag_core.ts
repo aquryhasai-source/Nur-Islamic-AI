@@ -453,6 +453,16 @@ export function validateSchoolLabels(text: string, index: CitationEntry[]): { te
 export const ABSTAIN_TEXT =
   "I couldn't produce a reliable answer from NUR's verified sources for this question. Please consult a qualified scholar. Allahu A'lam.";
 
+// finalizeAnswer abstains when fewer than this many characters of prose are left. The same floor decides, before
+// any validation, whether the model produced an answer at all: a reply below it is a generation failure (for
+// example gpt-oss spending the whole token budget on hidden reasoning), not a lack of sources, and must never be
+// shown to the user as "no reliable answer from NUR's verified sources".
+export const MIN_USABLE_REPLY_CHARS = 50;
+
+export function isUsableReply(reply: string | null | undefined): boolean {
+  return typeof reply === "string" && reply.trim().length >= MIN_USABLE_REPLY_CHARS;
+}
+
 export interface FinalizeResult {
   text: string;
   citations: (CitationEntry & { citationNum: number })[];

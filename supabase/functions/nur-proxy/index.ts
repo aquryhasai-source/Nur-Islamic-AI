@@ -3,7 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   sanitizeSchoolPref, safeTerm, matchTopicsWB, buildCitationIndex,
   extractClaimsCore, finalizeAnswer, extractJson, normalizeTypography, extractFollowUps,
-  trimConversationHistory, compactEvidence,
+  trimConversationHistory, compactEvidence, isUsableReply,
   type ClaimLike, type Verdict,
 } from "./rag_core.ts";
 import { createSearchService, createSupabaseDb, type SearchOutcome } from "./searchService.ts";
@@ -14,7 +14,7 @@ import { UsageTracker } from "./usage.ts";
 import { isSubscriptionActive } from "./proAccess.ts";
 import {
   CONCEPT_SYSTEM_PROMPT, buildConceptUserMessage, parseConcepts, buildLexicalQueries, conceptStems,
-  filterByConcepts, intentFromConcepts, type Concepts,
+  filterByConcepts, intentFromConcepts, conceptsForLog, type Concepts,
 } from "./concepts.ts";
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -30,6 +30,17 @@ const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const MODEL_LIGHT   = Deno.env.get("NUR_MODEL_LIGHT")   ?? "openai/gpt-oss-20b";
 const MODEL_COMPLEX = Deno.env.get("NUR_MODEL_COMPLEX") ?? "openai/gpt-oss-120b";
+
+// Answer generation budget. gpt-oss models spend hidden reasoning tokens out of max_tokens, so a tight cap can be
+// used up entirely by reasoning and leave no visible answer (2026-12-18: two answers ended at exactly the old
+// 1650 cap with nothing to show and were reported as "no reliable answer from verified sources").
+// Low reasoning effort plus a larger cap fixes that; NUR_GEN_LOW_REASONING=0 turns the effort setting off again.
+function envPositiveInt(key: string, fallback: number): number {
+  const n = parseInt(Deno.env.get(key) ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+const GEN_MAX_TOKENS = envPositiveInt("NUR_GEN_MAX_TOKENS", 2600);
+const GEN_LOW_REASONING = Deno.env.get("NUR_GEN_LOW_REASONING") !== "0";
 
 const CLASSIFICATION_CONFIDENCE_THRESHOLD = parseFloat(Deno.env.get("NUR_CLASSIFICATION_CONFIDENCE_THRESHOLD") ?? "0.75");
 
@@ -1063,7 +1074,7 @@ RESPONSE STYLE:
 // ──────────────────────────────────────────────────────────────────────────────
 
 type LlmCallResult =
-  | { ok: true; reply: string }
+  | { ok: true; reply: string; finishReason: string | null }
   | { ok: false; rateLimited: true; retryAfter: number }
   | { ok: false; payloadTooLarge: true; error: string }
   | { ok: false; rateLimited: false; error: string };
@@ -1119,20 +1130,35 @@ async function callGroqOnce(
   }
   const json = await res.json();
   opts.track?.add(opts.role ?? "call", model, json?.usage);
-  return { ok: true, reply: (json.choices?.[0]?.message?.content ?? "").trim() };
+  const finishReason = json.choices?.[0]?.finish_reason;
+  return {
+    ok: true,
+    reply: (json.choices?.[0]?.message?.content ?? "").trim(),
+    finishReason: typeof finishReason === "string" ? finishReason : null,
+  };
 }
 
-async function generateReply(
+// What generateReply hands back. `emptyOutput` = the model answered twice without producing usable text; the caller
+// must treat that as a failed request (refund, retryable error), never as an abstention.
+type GenResult =
+  | { reply: string; modelUsed: string; evidenceUsed: EvidenceBundle; finishReason: string | null; recoveredEmpty?: boolean }
+  | { rateLimited: true; retryAfter: number }
+  | { error: string }
+  | { emptyOutput: true; modelUsed: string; finishReason: string | null };
+
+// One generation attempt sequence (HTTP-level retries and fallbacks). A call that succeeds over HTTP but returns no
+// usable text is NOT handled here; generateReply below does that.
+async function generateReplyOnce(
   level: "light" | "complex",
   buildPrompt: (ev: EvidenceBundle) => string,
   evidence: EvidenceBundle,
   messages: { role: string; content: string }[],
   track?: UsageTracker,
 ): Promise<
-  { reply: string; modelUsed: string; evidenceUsed: EvidenceBundle } | { rateLimited: true; retryAfter: number } | { error: string }
+  { reply: string; modelUsed: string; evidenceUsed: EvidenceBundle; finishReason: string | null } | { rateLimited: true; retryAfter: number } | { error: string }
 > {
   const primaryModel = level === "light" ? MODEL_LIGHT : MODEL_COMPLEX;
-  const trk = { track, role: "generate" };
+  const trk = { track, role: "generate", maxTokens: GEN_MAX_TOKENS, lowReasoning: GEN_LOW_REASONING };
   const trimmedMsgs = trimConversationHistory(messages, 5000);
   const systemPrompt = buildPrompt(evidence);
 
@@ -1143,28 +1169,58 @@ async function generateReply(
     const compactEv = compactEvidence(evidence, 4, 4, 600);
     const compactMsgs = trimConversationHistory(messages, 0);
     const compactRes = await callGroqOnce(primaryModel, buildPrompt(compactEv), compactMsgs, { ...trk, maxTokens: 1200 });
-    if (compactRes.ok) return { reply: compactRes.reply, modelUsed: primaryModel, evidenceUsed: compactEv };
+    if (compactRes.ok) return { reply: compactRes.reply, modelUsed: primaryModel, evidenceUsed: compactEv, finishReason: compactRes.finishReason };
     if ("rateLimited" in compactRes && compactRes.rateLimited) return compactRes;
     if ("payloadTooLarge" in compactRes && compactRes.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
     return { error: (compactRes as any).error };
   }
-  if (result.ok) return { reply: result.reply, modelUsed: primaryModel, evidenceUsed: evidence };
+  if (result.ok) return { reply: result.reply, modelUsed: primaryModel, evidenceUsed: evidence, finishReason: result.finishReason };
 
   console.error(`[nur-proxy] ${primaryModel} failed: ${(result as any).error}. Retrying once.`);
   result = await callGroqOnce(primaryModel, systemPrompt, trimmedMsgs, trk);
   if ("rateLimited" in result && result.rateLimited) return result;
   if ("payloadTooLarge" in result && result.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
-  if (result.ok) return { reply: result.reply, modelUsed: primaryModel, evidenceUsed: evidence };
+  if (result.ok) return { reply: result.reply, modelUsed: primaryModel, evidenceUsed: evidence, finishReason: result.finishReason };
 
   if (level === "light") {
     console.error(`[nur-proxy] ${MODEL_LIGHT} failed twice, falling back to ${MODEL_COMPLEX}.`);
     const fallback = await callGroqOnce(MODEL_COMPLEX, systemPrompt, trimmedMsgs, trk);
     if ("rateLimited" in fallback && fallback.rateLimited) return fallback;
     if ("payloadTooLarge" in fallback && fallback.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
-    if (fallback.ok) return { reply: fallback.reply, modelUsed: MODEL_COMPLEX, evidenceUsed: evidence };
+    if (fallback.ok) return { reply: fallback.reply, modelUsed: MODEL_COMPLEX, evidenceUsed: evidence, finishReason: fallback.finishReason };
     return { error: (fallback as any).error };
   }
   return { error: (result as any).error };
+}
+
+async function generateReply(
+  level: "light" | "complex",
+  buildPrompt: (ev: EvidenceBundle) => string,
+  evidence: EvidenceBundle,
+  messages: { role: string; content: string }[],
+  track?: UsageTracker,
+): Promise<GenResult> {
+  const first = await generateReplyOnce(level, buildPrompt, evidence, messages, track);
+  if (!("reply" in first) || isUsableReply(first.reply)) return first;
+
+  // The call succeeded but left no usable text (typically reasoning used up the whole token budget). Retry once on
+  // the larger model with extra headroom instead of letting finalizeAnswer turn the empty reply into an abstention.
+  console.warn(`[nur-proxy] ${first.modelUsed} returned no usable text (finish_reason=${first.finishReason ?? "unknown"}, chars=${first.reply.trim().length}). Retrying once on ${MODEL_COMPLEX}.`);
+  const used = first.evidenceUsed;
+  const retryMsgs = trimConversationHistory(messages, used === evidence ? 5000 : 0);
+  const retry = await callGroqOnce(MODEL_COMPLEX, buildPrompt(used), retryMsgs, {
+    track, role: "generate", maxTokens: GEN_MAX_TOKENS + 1000, lowReasoning: GEN_LOW_REASONING,
+  });
+  if (!retry.ok) {
+    if ("rateLimited" in retry && retry.rateLimited) return retry;
+    if ("payloadTooLarge" in retry && retry.payloadTooLarge) return { rateLimited: true, retryAfter: 20 };
+    console.error(`[nur-proxy] retry after empty output failed: ${(retry as any).error}`);
+    return { emptyOutput: true, modelUsed: first.modelUsed, finishReason: first.finishReason };
+  }
+  if (isUsableReply(retry.reply)) {
+    return { reply: retry.reply, modelUsed: MODEL_COMPLEX, evidenceUsed: used, finishReason: retry.finishReason, recoveredEmpty: true };
+  }
+  return { emptyOutput: true, modelUsed: MODEL_COMPLEX, finishReason: retry.finishReason };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1631,6 +1687,22 @@ Deno.serve(async (req: Request) => {
       }, 429);
     }
     if ("error" in genResult) throw new Error(genResult.error);
+    if ("emptyOutput" in genResult) {
+      // The model produced no usable text, even after one retry on the larger model. This is a failed request, not an
+      // abstention: give the question back and let the client offer a retry.
+      await refund();
+      console.error(`[nur-proxy] empty model output after retry (model=${genResult.modelUsed}, finish_reason=${genResult.finishReason ?? "unknown"})`);
+      await logMetric(supabase, device_id, usageDate, "ai_generation_empty", {
+        model: genResult.modelUsed, finish_reason: genResult.finishReason, generation_type: routeLevel,
+        tokens: tokenUse.summary(), concepts: concepts ? { intent: concepts.intent, issues: concepts.issues.length } : null,
+        retrieval: evidence.retrieval,
+        gen: { max_tokens: GEN_MAX_TOKENS, low_reasoning: GEN_LOW_REASONING },
+      });
+      return reply({
+        error: "NUR couldn't finish that answer. Please try again; this question was not counted.",
+        generation_failed: true,
+      }, 503);
+    }
 
     const modelUsed = genResult.modelUsed;
     const evidenceUsed = genResult.evidenceUsed;
@@ -1678,6 +1750,9 @@ Deno.serve(async (req: Request) => {
             scholarly: evidence.scholarly.map(x => x.sourceId),
             retrieved: { quran: evidence.quran.length, hadith: evidence.hadith.length, scholarly: evidence.scholarly.length },
             pipeline: "single_pass",
+            // What the concept step chose (issue names, keywords, the keyword queries actually run). Stored only here,
+            // under the same safe-to-log gate as the question text itself, never in the events table.
+            concepts: conceptsForLog(concepts, concepts ? buildLexicalQueries(concepts, cleanQuestion) : []),
           },
           model: modelUsed, generationType: routeLevel, hadCitationIssues,
           verificationResults: verificationLog, abstained: final.abstained, schoolContext: userSchoolPref ?? undefined,
@@ -1696,6 +1771,8 @@ Deno.serve(async (req: Request) => {
       pipeline: "single_pass",
       concepts: concepts ? { intent: concepts.intent, issues: concepts.issues.length } : null,
       retrieval: evidence.retrieval,
+      finish_reason: genResult.finishReason, recovered_empty: genResult.recoveredEmpty ?? false,
+      gen: { max_tokens: GEN_MAX_TOKENS, low_reasoning: GEN_LOW_REASONING },
       claims: claims.length, removed_sentences: final.removedSentences,
       school_sentences_removed: final.schoolSentencesRemoved,
       abstained: final.abstained,
