@@ -1,5 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("hyper-function");
 
 // ── Recovered deployed source ──────────────────────────────────────────────────
 // This file is the source for the deployed `hyper-function` Edge Function
@@ -83,6 +86,13 @@ Deno.serve(async (req: Request) => {
     const licenseKey = lsData.data?.[0]?.attributes?.key;
     if (!licenseKey) {
       console.error("No license key found for order", orderId);
+      await logServerError({
+        source: "edge",
+        context: "ls_missing_license_key",
+        severity: "critical",
+        message: "LemonSqueezy order paid but no license key returned",
+        page: "hyper-function",
+      });
       return reply({ error: "No license key found" }, 500); // LS retries
     }
 
@@ -92,11 +102,25 @@ Deno.serve(async (req: Request) => {
     });
     if (dbError && dbError.code !== "23505") {
       console.error("Supabase insert error:", dbError.message);
+      await logServerError({
+        source: "edge",
+        context: "ls_license_db_error",
+        severity: "critical",
+        message: `LemonSqueezy license insert failed: ${dbError.message}`,
+        page: "hyper-function",
+      });
       return reply({ error: "DB error" }, 500);
     }
     return reply({ success: true });
   } catch (err) {
     console.error("LS webhook error:", String(err));
+    await logServerError({
+      source: "edge",
+      context: "hyper-function_fatal",
+      severity: "critical",
+      error: err,
+      page: "hyper-function",
+    });
     return reply({ error: "Internal error" }, 500);
   }
 });

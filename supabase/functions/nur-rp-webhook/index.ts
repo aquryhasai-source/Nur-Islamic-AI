@@ -14,6 +14,9 @@ import {
   validatePlanPayment,
   verifySignature,
 } from "./subscription.ts";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("nur-rp-webhook");
 
 const RAZORPAY_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "";
 const RAZORPAY_KEY_ID = Deno.env.get("RAZORPAY_KEY_ID") ?? "";
@@ -101,6 +104,13 @@ async function deliverUnlockEmail(email: string, code: string, name: string, ref
   } catch (e) {
     // Licence exists; the email did not go. Tell the owner so it can be sent manually. Don't 500 (would retry-spam).
     console.error("email failed:", String(e));
+    await logServerError({
+      source: "edge",
+      context: "payment_unlock_email_failed",
+      severity: "critical",
+      error: e,
+      page: "nur-rp-webhook",
+    });
     await alertOwner("Unlock-code email failed", `Ref ${refId} for ${email}: licence created but the email could not be delivered. Send it manually. Code: ${code}`);
   }
 }
@@ -186,6 +196,14 @@ Deno.serve(async (req: Request) => {
       if (!check.ok) {
         console.warn("Subscription event ignored:", check.reason, subId, planId);
         if (check.reason === "unknown_plan" || check.reason.startsWith("currency_") || check.reason.startsWith("amount_")) {
+          await logServerError({
+            source: "edge",
+            context: "payment_validation_failed",
+            severity: "critical",
+            message: `Subscription event failed validation (${check.reason})`,
+            page: "nur-rp-webhook",
+            meta: { reason: check.reason },
+          });
           await alertOwner(
             "Subscription received but no licence issued",
             `Subscription ${subId} (plan ${planId}) failed validation (${check.reason}).`,
@@ -210,6 +228,13 @@ Deno.serve(async (req: Request) => {
             return reply({ received: true, waiting_for_email: true });
           }
           console.error("Missing email on subscription.charged:", subId);
+          await logServerError({
+            source: "edge",
+            context: "payment_missing_email",
+            severity: "critical",
+            message: "Subscription charged without customer email in webhook payload",
+            page: "nur-rp-webhook",
+          });
           await alertOwner("Subscription charged without email", `Subscription ${subId} (${planId}) was charged but no customer email was present in the payload.`);
           return reply({ error: "Missing customer email" }, 400);
         }
@@ -219,6 +244,13 @@ Deno.serve(async (req: Request) => {
         });
         if (dbError && dbError.code !== "23505") {
           console.error("Supabase licenses insert error:", dbError.message);
+          await logServerError({
+            source: "edge",
+            context: "payment_license_db_error",
+            severity: "critical",
+            message: `Licenses insert failed after payment: ${dbError.message}`,
+            page: "nur-rp-webhook",
+          });
           return reply({ error: "DB error" }, 500);
         }
         ({ data: row } = await supabase.from("licenses")
@@ -239,6 +271,13 @@ Deno.serve(async (req: Request) => {
 
       if (subErr) {
         console.error("Supabase subscriptions save error:", subErr.message);
+        await logServerError({
+          source: "edge",
+          context: "payment_subscription_db_error",
+          severity: "critical",
+          message: `Subscription save failed after payment: ${subErr.message}`,
+          page: "nur-rp-webhook",
+        });
         return reply({ error: "DB error" }, 500); // Razorpay will retry
       }
 
@@ -313,6 +352,13 @@ Deno.serve(async (req: Request) => {
     return reply({ success: true });
   } catch (err) {
     console.error("Razorpay webhook error:", String(err));
+    await logServerError({
+      source: "edge",
+      context: "nur-rp-webhook_fatal",
+      severity: "critical",
+      error: err,
+      page: "nur-rp-webhook",
+    });
     return reply({ error: "Internal error" }, 500);
   }
 });

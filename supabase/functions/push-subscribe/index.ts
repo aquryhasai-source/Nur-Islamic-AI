@@ -1,5 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("push-subscribe");
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -111,6 +114,13 @@ Deno.serve(async (req) => {
     return out({ error: "Invalid request" }, 400);
   } catch (e) {
     console.error("push-subscribe error:", String(e));
+    await logServerError({
+      source: "edge",
+      context: "push-subscribe_fatal",
+      severity: "error",
+      error: e,
+      page: "push-subscribe",
+    });
     return out({ error: "Something went wrong" }, 500);
   }
 });

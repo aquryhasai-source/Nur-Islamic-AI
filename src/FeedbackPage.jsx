@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
+import { logApiFailure } from "./errorLogger.js";
 
 const SEND_FEEDBACK_URL = "https://dvcuisgpptxhjgiasqlp.supabase.co/functions/v1/send-feedback";
 
@@ -55,7 +56,12 @@ export default function FeedbackPage({ onBack, onOpenSidebar, lightMode, textSiz
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      if (!res.ok) {
+        if (res.status >= 500 || res.status === 429) {
+          logApiFailure("feedback_api", { endpoint: "send-feedback", status: res.status });
+        }
+        throw new Error(data.error || "Something went wrong.");
+      }
       setSent(true);
       setMessage("");
       setEmail("");

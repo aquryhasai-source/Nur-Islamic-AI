@@ -1,6 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { buildCreateSubscriptionBody, resolvePlanId } from "./planConfig.ts";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("create-subscription");
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -58,6 +61,13 @@ Deno.serve(async (req: Request) => {
 
   if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
     console.error("[create-subscription] Missing Razorpay API credentials");
+    await logServerError({
+      source: "edge",
+      context: "payment_missing_credentials",
+      severity: "critical",
+      message: "Missing Razorpay API credentials in create-subscription",
+      page: "create-subscription",
+    });
     return reply({ error: "Payments are temporarily unavailable." }, 503);
   }
 
@@ -118,6 +128,14 @@ Deno.serve(async (req: Request) => {
     const rzpJson = await rzpRes.json().catch(() => ({}));
     if (!rzpRes.ok || !rzpJson?.short_url || !rzpJson?.id) {
       console.error("[create-subscription] Razorpay error:", rzpRes.status, JSON.stringify(rzpJson).slice(0, 300));
+      await logServerError({
+        source: "edge",
+        context: "payment_checkout_api_error",
+        severity: "critical",
+        message: `Razorpay subscription creation failed (HTTP ${rzpRes.status})`,
+        page: "create-subscription",
+        meta: { status: rzpRes.status },
+      });
       return reply({ error: "Could not start checkout right now. Please try again." }, 502);
     }
 
@@ -127,6 +145,13 @@ Deno.serve(async (req: Request) => {
     });
   } catch (err: any) {
     console.error("[create-subscription] Fatal:", err?.message ?? err);
+    await logServerError({
+      source: "edge",
+      context: "create-subscription_fatal",
+      severity: "critical",
+      error: err,
+      page: "create-subscription",
+    });
     return reply({ error: "Something went wrong. Please try again." }, 500);
   }
 });

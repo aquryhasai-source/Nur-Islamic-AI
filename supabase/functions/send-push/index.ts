@@ -1,6 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("send-push");
 
 const VAPID_PUBLIC_KEY = Deno.env.get("VAPID_PUBLIC_KEY")!;
 const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY")!;
@@ -91,6 +94,13 @@ Deno.serve(async (req) => {
     return json({ sent, failed, total: results.length });
   } catch (err) {
     console.error("send-push error:", err);
+    await logServerError({
+      source: "edge",
+      context: "send-push_fatal",
+      severity: "error",
+      error: err,
+      page: "send-push",
+    });
     return json({ error: "Internal error" }, 500);
   }
 });

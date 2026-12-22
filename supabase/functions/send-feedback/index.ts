@@ -1,5 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("send-feedback");
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const RECIPIENT_EMAIL = Deno.env.get("FEEDBACK_RECIPIENT_EMAIL")!;
@@ -104,11 +107,28 @@ Deno.serve(async (req: Request) => {
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!emailRes.ok) console.error("Resend error status:", emailRes.status); // already saved; don't fail the user
+    if (!emailRes.ok) {
+      console.error("Resend error status:", emailRes.status); // already saved; don't fail the user
+      await logServerError({
+        source: "edge",
+        context: "feedback_email_failed",
+        severity: "error",
+        message: `Resend returned HTTP ${emailRes.status} for feedback notification`,
+        page: "send-feedback",
+        meta: { status: emailRes.status },
+      });
+    }
 
     return new Response(JSON.stringify({ success: true }), { status: 200, headers: J });
   } catch (err) {
     console.error("send-feedback error:", String(err));
+    await logServerError({
+      source: "edge",
+      context: "send-feedback_fatal",
+      severity: "error",
+      error: err,
+      page: "send-feedback",
+    });
     return new Response(JSON.stringify({ error: "Something went wrong. Please try again." }), { status: 500, headers: J });
   }
 });

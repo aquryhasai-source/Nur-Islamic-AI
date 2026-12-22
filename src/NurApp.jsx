@@ -1,28 +1,30 @@
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { getAnonymousId, getCachedRemaining, getProfile, getBookmarks, toggleBookmark, KEYS,
          getSessions, getSession, createNewSession, saveSession, updateSessionMessages, deleteSession } from "./utils.js";
-import { trackEvent, trackError } from "./analytics.js";
+import { trackEvent } from "./analytics.js";
+import { lazyWithRetry } from "./errorLogger.js";
+import ErrorBoundary from "./ErrorBoundary.jsx";
 import ChatTab            from "./ChatTab.jsx";
 import QuranTab           from "./QuranTab.jsx";
 import HadithTab          from "./HadithTab.jsx";
 import Sidebar, { snapTextSize } from "./Sidebar.jsx";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
-const GetProPage = lazy(() => import("./GetProPage.jsx"));
-const SupportPage = lazy(() => import("./SupportPage.jsx"));
+const GetProPage = lazyWithRetry(() => import("./GetProPage.jsx"), "getpro");
+const SupportPage = lazyWithRetry(() => import("./SupportPage.jsx"), "support");
 import FridayCard         from "./FridayCard.jsx";
 import ConsentModal, { hasConsented, saveConsent } from "./ConsentModal.jsx";
 import { shouldShowFridayCard } from "./sadaqah.js";
-const ProfilePage = lazy(() => import("./ProfilePage.jsx"));
-const BookmarksPage = lazy(() => import("./BookmarksPage.jsx"));
-const QiblaPage = lazy(() => import("./QiblaPage.jsx"));
-const IslamicCalendarPage = lazy(() => import("./IslamicCalendarPage.jsx"));
-const RecentPage = lazy(() => import("./RecentPage.jsx"));
-const AboutPage = lazy(() => import("./AboutPage.jsx"));
-const PrayerTimesPage = lazy(() => import("./PrayerTimesPage.jsx"));
-const FeedbackPage = lazy(() => import("./FeedbackPage.jsx"));
-const PrivacyPage = lazy(() => import("./PrivacyPage.jsx"));
-const TermsPage = lazy(() => import("./TermsPage.jsx"));
+const ProfilePage = lazyWithRetry(() => import("./ProfilePage.jsx"), "profile");
+const BookmarksPage = lazyWithRetry(() => import("./BookmarksPage.jsx"), "bookmarks");
+const QiblaPage = lazyWithRetry(() => import("./QiblaPage.jsx"), "qibla");
+const IslamicCalendarPage = lazyWithRetry(() => import("./IslamicCalendarPage.jsx"), "calendar");
+const RecentPage = lazyWithRetry(() => import("./RecentPage.jsx"), "recent");
+const AboutPage = lazyWithRetry(() => import("./AboutPage.jsx"), "about");
+const PrayerTimesPage = lazyWithRetry(() => import("./PrayerTimesPage.jsx"), "prayers");
+const FeedbackPage = lazyWithRetry(() => import("./FeedbackPage.jsx"), "feedback");
+const PrivacyPage = lazyWithRetry(() => import("./PrivacyPage.jsx"), "privacy");
+const TermsPage = lazyWithRetry(() => import("./TermsPage.jsx"), "terms");
 import NotificationPrompt from "./NotificationPrompt.jsx";
 
 // ─── Background geometric pattern (khatam) ───────────────────────────────────
@@ -71,7 +73,8 @@ const TAB_LABELS = { chat:"Chat", quran:"Quran", hadith:"Hadith" };
 // Warm the page chunks once the chat is up, so opening a page never waits on a download.
 const PREFETCH = [
   () => import("./PrayerTimesPage.jsx"), () => import("./QiblaPage.jsx"), () => import("./IslamicCalendarPage.jsx"),
-  () => import("./QiblaWeb.jsx"), () => import("./BookmarksPage.jsx"), () => import("./RecentPage.jsx"), () => import("./ProfilePage.jsx"),
+  () => import("./QiblaWeb.jsx"), () => import("./BookmarksPage.jsx"), () => import("./RecentPage.jsx"),
+  () => import("./ProfilePage.jsx"), () => import("./GetProPage.jsx"),
 ];
 function prefetchPages() {
   const run = () => PREFETCH.forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 400));
@@ -167,14 +170,6 @@ export default function NurApp() {
       unlocked: localStorage.getItem(KEYS.UNLOCKED) === "true",
       theme:    localStorage.getItem(KEYS.THEME) || "light",
     });
-    const onErr    = (e) => trackError(e.message    || "JS error",   "global");
-    const onReject = (e) => trackError(e.reason?.message || "unhandled", "promise");
-    window.addEventListener("error",              onErr);
-    window.addEventListener("unhandledrejection", onReject);
-    return () => {
-      window.removeEventListener("error",              onErr);
-      window.removeEventListener("unhandledrejection", onReject);
-    };
   }, []);
 
   useEffect(() => { trackEvent("tab_view", { tab }); }, [tab]);
@@ -446,6 +441,7 @@ export default function NurApp() {
             onTouchEnd={onPageTouchEnd}
           >
             <div className="nur-page" style={{ width:"100%", maxWidth: docked ? (activePage === "bookmarks" ? "2000px" : ["prayers","qibla","calendar","recent","getpro"].includes(activePage) ? "1560px" : "1280px") : "none", margin:"0 auto", flex:1, minHeight:0, display:"flex", flexDirection:"column" }}>
+              <ErrorBoundary key={activePage} scope={`page_${activePage}`} onBack={goBack}>
               <Suspense fallback={<div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", gap:"6px" }} aria-label="Loading">{[0,1,2].map(d => <div key={d} style={{ width:"8px", height:"8px", borderRadius:"50%", background:"var(--gold)", animation:"pulse 1.4s ease-in-out infinite", animationDelay:`${d*0.2}s`, opacity:0.7 }}/>)}</div>}>
               {activePage === "profile"  && <ProfilePage   {...pageProps} profile={profile} setProfile={setProfile} remaining={remaining}/>}
               {activePage === "bookmarks"&& <BookmarksPage {...pageProps} bookmarks={bookmarks} onToggle={handleToggleBookmark}/>}
@@ -460,6 +456,7 @@ export default function NurApp() {
               {activePage === "privacy"  && <PrivacyPage   {...pageProps}/>}
               {activePage === "terms"    && <TermsPage     {...pageProps}/>}
               </Suspense>
+              </ErrorBoundary>
             </div>
           </div>
         )}

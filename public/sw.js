@@ -2,7 +2,7 @@
 // Combines: PWA offline caching (restored from the pre-OneSignal version)
 // + self-hosted push notifications (VAPID/web-push, no vendor SDK).
 
-const CACHE_NAME = "nur-v3"; // bumped: ensures installed PWAs pick up stale-push expiry check & purge old caches
+const CACHE_NAME = "nur-v4"; // bumped: ensures stale-chunk MIME protection & fresh asset handling
 const STATIC_ASSETS = [
   "/",
   "/app",
@@ -39,11 +39,15 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
+  const isAsset = url.pathname.startsWith("/assets/");
+
   event.respondWith(
     fetch(req)
       .then((res) => {
-        // Cache only successful, same-origin ("basic") responses so errors are never served offline.
-        if (res.ok && res.type === "basic") {
+        // Never cache HTML returned for missing hashed JS/CSS chunks (SPA catch-all after a deploy).
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        const isHtmlForAsset = isAsset && ct.includes("text/html");
+        if (res.ok && res.type === "basic" && !isHtmlForAsset) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
         }

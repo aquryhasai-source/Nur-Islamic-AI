@@ -1,6 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { keepQdrantAlive } from "./qdrantKeepAlive.ts";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("post-daily-hadith-social");
 
 const PAGE_ACCESS_TOKEN = Deno.env.get("META_PAGE_ACCESS_TOKEN")!;
 const PAGE_ID = Deno.env.get("META_PAGE_ID")!;
@@ -246,12 +249,27 @@ Deno.serve(async (req) => {
       const reelData = await reelRes.json();
       if (!reelData.video_url) {
         console.error("reel generation failed:", JSON.stringify(reelData));
+        await logServerError({
+          source: "edge",
+          context: "daily_reel_generation_failed",
+          severity: "error",
+          message: "Fallback reel generation returned no video_url",
+          page: "post-daily-hadith-social",
+        });
         return new Response(
           JSON.stringify({ error: "reel generation failed" }),
           { status: 500, headers: { "Content-Type": "application/json" } },
         );
       }
       videoUrl = reelData.video_url;
+      await logServerError({
+        source: "edge",
+        context: "daily_reel_static_fallback",
+        severity: "warning",
+        message: `Daily Hadith post for ${postDate} used static card fallback`,
+        page: "post-daily-hadith-social",
+        meta: { post_date: postDate },
+      });
     }
     const baseHeader = `${hadith.hadith_text}\n\n— ${hadith.reference}`;
     const hashtags = "#Hadith #Islam #DailyHadith #NurIslamicAI";
@@ -277,6 +295,18 @@ Deno.serve(async (req) => {
     }
 
     const safeResults = redact(results);
+    const fbErr = (safeResults.facebook as Record<string, unknown> | undefined)?.error;
+    const igErr = (safeResults.instagram as Record<string, unknown> | undefined)?.error;
+    if (fbErr || igErr) {
+      await logServerError({
+        source: "edge",
+        context: "social_publish_failed",
+        severity: "error",
+        message: `Daily Hadith publish issue on ${postDate} (fb_err=${Boolean(fbErr)}, ig_err=${Boolean(igErr)})`,
+        page: "post-daily-hadith-social",
+        meta: { post_date: postDate, video_source: videoSource, fb_err: Boolean(fbErr), ig_err: Boolean(igErr) },
+      });
+    }
     console.log("posted", videoSource, JSON.stringify(safeResults));
     const { error: logErr } = await supabase
       .from("social_posts_sent")
@@ -290,6 +320,13 @@ Deno.serve(async (req) => {
     );
   } catch (err) {
     console.error("post-daily-hadith-social error:", err);
+    await logServerError({
+      source: "edge",
+      context: "post-daily-hadith-social_fatal",
+      severity: "error",
+      error: err,
+      page: "post-daily-hadith-social",
+    });
     return new Response(JSON.stringify({ error: "Internal error" }), {
       status: 500,
       headers: { "Content-Type": "application/json" },

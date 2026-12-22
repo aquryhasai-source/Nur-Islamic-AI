@@ -1,0 +1,18 @@
+name = "nur-uptime-monitor"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# Runs every 5 minutes outside Supabase and Vercel (free tier).
+crons = ["*/5 * * * *"]
+
+[vars]
+RESEND_FROM_EMAIL = "noreply@nurislamicai.app"
+COOLDOWN_MINUTES = "30"
+DAILY_EMAIL_CAP = "6"
+
+# Optional KV namespace for 2-strike confirmation, cooldown, and daily email cap.
+# Uncomment after creating it: npx wrangler kv namespace create UPTIME_STATE
+# [[kv_namespaces]]
+# binding = "UPTIME_STATE"
+# id = "YOUR_KV_NAMESPACE_ID"
