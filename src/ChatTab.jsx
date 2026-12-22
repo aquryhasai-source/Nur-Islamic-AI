@@ -8,6 +8,7 @@ import CityBox from "./CityBox.jsx";
 import { Icon } from "./Icons.jsx";
 import { getCitationText } from "./citeText.js";
 import { resolveCity } from "./cities.js";
+import { logApiFailure } from "./errorLogger.js";
 import { SADAQAH_ENABLED } from "./sadaqah.js";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 
@@ -527,6 +528,7 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
 
       if (res.status === 429) {
         if (data.rate_limited) {
+          logApiFailure("chat_api", { endpoint: "nur-proxy", status: 429, message: "rate_limited" });
           throw new Error(data.error || "Please wait a moment and try again.");
         }
         if (data.unlocked === false) {
@@ -543,7 +545,10 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
       }
 
       // Throw error to trigger the catch block and rollback local limit
-      if (!res.ok) { throw new Error(data.error || res.status); }
+      if (!res.ok) {
+        logApiFailure("chat_api", { endpoint: "nur-proxy", status: res.status, message: data.error || "HTTP error" });
+        throw new Error(data.error || res.status);
+      }
 
       const wasUnlocked = unlocked;
       if (data.unlocked === true) {
@@ -582,6 +587,9 @@ export default function ChatTab({ session, onSessionUpdate, onNewChat, remaining
       onSessionUpdate(updatedMessages);
 
     } catch (err) {
+      if (!/please wait/i.test(String(err?.message || ""))) {
+        logApiFailure("chat_api", { endpoint: "nur-proxy", error: err });
+      }
       setError(`Connection error: ${err.message}`);
       setCanRetry(true);
       // 3. Rollback: If the API fails, restore the lost token to the user

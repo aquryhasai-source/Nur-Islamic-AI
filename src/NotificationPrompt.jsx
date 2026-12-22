@@ -30,7 +30,8 @@ export default function NotificationPrompt({ hasEngaged, lightMode, textSize }) 
       await subscribeToPush();
       trackEvent("notifications_enabled_banner");
     } catch (err) {
-      trackError(err.message, "enable_notifications_banner");
+      const denied = /permission was not granted|denied/i.test(String(err?.message || ""));
+      trackError(err, "enable_notifications_banner", { severity: denied ? "warning" : "error" });
     }
     setLoading(false);
     dismiss(); // either way, don't keep nagging — Profile page remains available if denied

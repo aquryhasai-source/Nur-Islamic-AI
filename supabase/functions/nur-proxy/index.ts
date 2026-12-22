@@ -16,6 +16,9 @@ import {
   CONCEPT_SYSTEM_PROMPT, buildConceptUserMessage, parseConcepts, buildLexicalQueries, conceptStems,
   filterByConcepts, intentFromConcepts, conceptsForLog, type Concepts,
 } from "./concepts.ts";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("nur-proxy");
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CONFIGURATION
@@ -1779,6 +1782,29 @@ Deno.serve(async (req: Request) => {
       school_context: userSchoolPref,
     });
 
+    // Silent-failure logging (warning only; does NOT store user question text).
+    if (!final.text || !final.text.trim()) {
+      await logServerError({
+        source: "edge",
+        context: "ai_empty_reply",
+        severity: "warning",
+        message: `AI chat returned an empty reply (model=${modelUsed})`,
+        page: "nur-proxy",
+        deviceId: deviceIdForLog,
+        meta: { model: modelUsed, route: routeLevel, abstained: Boolean(final.abstained) },
+      });
+    } else if (final.abstained) {
+      await logServerError({
+        source: "edge",
+        context: "ai_abstained",
+        severity: "warning",
+        message: `AI chat abstained/refused (model=${modelUsed})`,
+        page: "nur-proxy",
+        deviceId: deviceIdForLog,
+        meta: { model: modelUsed, route: routeLevel, citation_issues: hadCitationIssues },
+      });
+    }
+
     return reply({
       reply: final.text,
       remaining,
@@ -1799,6 +1825,14 @@ Deno.serve(async (req: Request) => {
     await refund();
     console.error("[nur-proxy] Fatal:", err?.message ?? err);
     await logMetric(supabase, deviceIdForLog, utcDate(0), "ai_provider_failure", { message: String(err?.message ?? err).slice(0, 300) });
+    await logServerError({
+      source: "edge",
+      context: "nur-proxy_fatal",
+      severity: "critical",
+      error: err,
+      page: "nur-proxy",
+      deviceId: deviceIdForLog,
+    });
     return reply({ error: "Something went wrong. Please try again." }, 500);
   }
 });

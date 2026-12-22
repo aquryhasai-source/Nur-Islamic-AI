@@ -1,8 +1,10 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { Icon, IconG } from "./Icons.jsx";
 import CityBox from "./CityBox.jsx";
 import { resolveCity } from "./cities.js";
-const QiblaWeb = lazy(() => import("./QiblaWeb.jsx"));
+import ErrorBoundary from "./ErrorBoundary.jsx";
+import { lazyWithRetry } from "./errorLogger.js";
+const QiblaWeb = lazyWithRetry(() => import("./QiblaWeb.jsx"), "qibla_web");
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { useState, useEffect, useRef } from "react";
 import { calculateQibla, getLastLocation, saveLastLocation, getDevicePosition, distanceKm } from "./utils.js";
@@ -1438,7 +1440,9 @@ export default function QiblaPage({ onBack, onOpenSidebar, lightMode, textSize =
         {qiblaAngle !== null ? (
           <>
             {docked && userPos ? (
+              <ErrorBoundary scope="qibla_web">
               <Suspense fallback={<div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", color:"var(--dim)", fontSize:"calc(13px * var(--ts, 1))" }}>Loading map…</div>}><QiblaWeb userPos={userPos} locationName={locationName} textSize={textSize}/></Suspense>
+              </ErrorBoundary>
             ) : (
             <>
             {/* ── Alignment status pill ─────────────────────── */}

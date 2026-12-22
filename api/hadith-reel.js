@@ -20,6 +20,7 @@ import ffmpegPath from "ffmpeg-static";
 import { spawn } from "node:child_process";
 import { writeFile, readFile, unlink } from "node:fs/promises";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { logVercelError } from "./_errorLogger.js";
 
 export const config = { maxDuration: 60 };
 
@@ -128,6 +129,7 @@ export default async function handler(req, res) {
     res.status(200).json({ video_url: blob.url, duration: DURATION });
   } catch (err) {
     console.error("hadith-reel error:", String(err));
+    await logVercelError({ context: "hadith-reel", error: err, page: "/api/hadith-reel" });
     res.status(500).json({ error: "Reel generation failed" });
   } finally {
     await Promise.allSettled([unlink(imagePath), unlink(thunderPath), unlink(oceanPath), unlink(outputPath)]);

@@ -16,7 +16,7 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
     const state = getPushPermissionState();
     setPushStatus(state);
     if (state === "granted") {
-      subscribeToPush().catch((err) => trackError(err.message, "resync_notifications"));
+      subscribeToPush().catch((err) => trackError(err, "resync_notifications"));
     }
   }, []);
 
@@ -30,7 +30,8 @@ export default function ProfilePage({ onBack, onOpenSidebar, profile, setProfile
     } catch (err) {
       setPushError(err.message || "Something went wrong enabling notifications.");
       setPushStatus(getPushPermissionState() === "denied" ? "denied" : "error");
-      trackError(err.message, "enable_notifications");
+      const denied = /permission was not granted|denied/i.test(String(err?.message || ""));
+      trackError(err, "enable_notifications", { severity: denied ? "warning" : "error" });
     }
   };
 

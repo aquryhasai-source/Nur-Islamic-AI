@@ -185,3 +185,16 @@ jobs:
             -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
             -H "x-cron-secret: ${CRON_SECRET}" \
             -d "$PAYLOAD"
+
+      - name: Report workflow failure to NŪR error monitoring
+        if: ${{ failure() && env.SUPABASE_URL != '' }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "CRON_SECRET not set; skipping alert"; exit 0; fi
+          PAYLOAD=$(node -e 'console.log(JSON.stringify({ mode: "report", source: "github", severity: "error", context: "generate_daily_hadith_reel", page: "github-actions", message: "Generate Daily Hadith Reel workflow failed (run " + process.argv[1] + ")", meta: { run_id: process.argv[1], reel_date: process.env.REEL_DATE || "" } }))' "$RUN_ID")
+          curl -sS -m 10 -X POST "${SUPABASE_URL}/functions/v1/error-alert" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${CRON_SECRET}" \
+            -d "$PAYLOAD" || true

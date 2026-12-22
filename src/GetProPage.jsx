@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { PROXY_URL, SUBSCRIPTION_URL, KEYS, deviceHeaders } from "./utils.js";
 import { useMedia, DOCK_QUERY } from "./useMedia.js";
 import { Icon } from "./Icons.jsx";
+import { logApiFailure } from "./errorLogger.js";
 
 const PIco = ({ d, size = 18, sw = 1.8 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d}/></svg>
@@ -51,6 +52,9 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
       });
       const data = await res.json();
       if (!res.ok || !data.unlocked) {
+        if (res.status >= 500) {
+          logApiFailure("redeem_code", { endpoint: "nur-proxy/redeem", status: res.status, message: data.error });
+        }
         setUnlockError(data.error || "Invalid code");
         setUnlockStatus("error");
       } else {
@@ -60,7 +64,8 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
         setUnlockStatus("success");
         setTimeout(() => onBack(), 1800);
       }
-    } catch {
+    } catch (err) {
+      logApiFailure("redeem_code", { endpoint: "nur-proxy/redeem", error: err });
       setUnlockError("Connection error. Try again.");
       setUnlockStatus("error");
     }
@@ -80,6 +85,7 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.short_url) {
         if (win) win.close();
+        logApiFailure("checkout", { endpoint: "create-subscription", status: res.status, message: data.error || "missing short_url" });
         setCheckoutError(data.error || "Could not open checkout. Try again.");
         setCheckoutStatus("error");
         return;
@@ -91,8 +97,9 @@ export default function GetProPage({ onBack, onOpenSidebar, onUnlocked, setUnloc
         window.location.assign(data.short_url);
       }
       setCheckoutStatus("idle");
-    } catch {
+    } catch (err) {
       if (win) win.close();
+      logApiFailure("checkout", { endpoint: "create-subscription", error: err });
       setCheckoutError("Connection error. Try again.");
       setCheckoutStatus("error");
     }

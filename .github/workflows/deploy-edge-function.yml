@@ -1,6 +1,6 @@
-# Deploys one Supabase Edge Function. Needs the repo secret SUPABASE_ACCESS_TOKEN.
+# Deploys one Supabase Edge Function with mandatory `deno check` before deploy.
+# Needs the repo secret SUPABASE_ACCESS_TOKEN.
 # Manual: Actions tab > Deploy edge function > Run workflow > pick the function.
-# Also runs on pushes to the branch below (used once to ship the Qdrant keep-alive).
 name: Deploy edge function
 
 on:
@@ -15,9 +15,17 @@ on:
         description: Which function to deploy
         type: choice
         options:
+          - error-alert
+          - admin-api
           - nur-proxy
-          - post-daily-hadith-social
           - nur-rp-webhook
+          - create-subscription
+          - post-daily-hadith-social
+          - send-push
+          - send-prayer-alerts
+          - push-subscribe
+          - send-feedback
+          - hyper-function
         default: nur-proxy
 
 concurrency:
@@ -36,6 +44,16 @@ jobs:
       FUNC: ${{ inputs.function || 'post-daily-hadith-social' }}
     steps:
       - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check function (deno check)
+        run: |
+          if [ -f "supabase/functions/$FUNC/deno.json" ]; then
+            deno check --config "supabase/functions/$FUNC/deno.json" "supabase/functions/$FUNC/index.ts"
+          else
+            deno check "supabase/functions/$FUNC/index.ts"
+          fi
       - uses: supabase/setup-cli@v1
         with:
           version: "3.6.0"
@@ -48,9 +66,16 @@ jobs:
       - name: Deploy
         run: |
           case "$FUNC" in
-            nur-proxy|nur-rp-webhook) FLAGS="--no-verify-jwt" ;;
-            post-daily-hadith-social) FLAGS="" ;;
-            *) echo "::error::Unknown function $FUNC"; exit 1 ;;
+            nur-proxy|nur-rp-webhook|create-subscription|push-subscribe|send-feedback|hyper-function|error-alert|admin-api)
+              FLAGS="--no-verify-jwt"
+              ;;
+            post-daily-hadith-social|send-push|send-prayer-alerts)
+              FLAGS=""
+              ;;
+            *)
+              echo "::error::Unknown function $FUNC"
+              exit 1
+              ;;
           esac
           echo "Deploying $FUNC (extra flags: ${FLAGS:-none})"
           supabase functions deploy "$FUNC" --project-ref "$PROJECT_REF" $FLAGS --yes

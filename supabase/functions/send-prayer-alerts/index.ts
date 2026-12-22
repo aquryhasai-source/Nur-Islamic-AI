@@ -1,6 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
+import { installEdgeGlobalHandlers, logServerError } from "../_shared/errorLogger.ts";
+
+installEdgeGlobalHandlers("send-prayer-alerts");
 
 const VAPID_PUBLIC_KEY = Deno.env.get("VAPID_PUBLIC_KEY")!;
 const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY")!;
@@ -102,6 +105,13 @@ Deno.serve(async (req) => {
 
   if (error) {
     console.error("send-prayer-alerts query error:", error.message);
+    await logServerError({
+      source: "edge",
+      context: "send-prayer-alerts_query",
+      severity: "error",
+      message: `Prayer alerts query failed: ${error.message}`,
+      page: "send-prayer-alerts",
+    });
     return new Response(JSON.stringify({ error: "Internal error" }), {
       status: 500,
       headers: { "Content-Type": "application/json" },

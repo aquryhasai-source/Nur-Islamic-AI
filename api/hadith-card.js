@@ -11,6 +11,7 @@
 
 import { ImageResponse } from "@vercel/og";
 import React from "react";
+import { logVercelError } from "./_errorLogger.js";
 
 export const config = { runtime: "edge" };
 
@@ -35,66 +36,71 @@ export default async function handler(req) {
   const isReel = searchParams.get("format") === "reel";
   const dimensions = isReel ? { width: 1080, height: 1920 } : { width: 1080, height: 1080 };
 
-  return new ImageResponse(
-    React.createElement(
-      "div",
-      {
-        style: {
-          height: "100%",
-          width: "100%",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: "#0d1f14",
-          backgroundImage: "radial-gradient(circle at 50% 30%, #163726 0%, #0d1f14 70%)",
-          color: "#f5e6c8",
-          fontFamily: "sans-serif",
-          padding: "90px",
-          textAlign: "center",
-        },
-      },
+  try {
+    return new ImageResponse(
       React.createElement(
         "div",
         {
           style: {
+            height: "100%",
+            width: "100%",
             display: "flex",
-            fontSize: 34,
-            color: "#c9a84c",
-            letterSpacing: 4,
-            marginBottom: 50,
-            fontWeight: 700,
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "#0d1f14",
+            backgroundImage: "radial-gradient(circle at 50% 30%, #163726 0%, #0d1f14 70%)",
+            color: "#f5e6c8",
+            fontFamily: "sans-serif",
+            padding: "90px",
+            textAlign: "center",
           },
         },
-        "N\u016AR \u00B7 HADITH OF THE DAY",
-      ),
-      React.createElement(
-        "div",
-        {
-          style: {
-            display: "flex",
-            fontSize: 46,
-            lineHeight: 1.45,
-            maxWidth: 880,
-            fontWeight: 500,
+        React.createElement(
+          "div",
+          {
+            style: {
+              display: "flex",
+              fontSize: 34,
+              color: "#c9a84c",
+              letterSpacing: 4,
+              marginBottom: 50,
+              fontWeight: 700,
+            },
           },
-        },
-        `"${text}"`,
-      ),
-      React.createElement(
-        "div",
-        {
-          style: {
-            display: "flex",
-            fontSize: 30,
-            color: "#c9a84c",
-            marginTop: 55,
+          "N\u016AR \u00B7 HADITH OF THE DAY",
+        ),
+        React.createElement(
+          "div",
+          {
+            style: {
+              display: "flex",
+              fontSize: 46,
+              lineHeight: 1.45,
+              maxWidth: 880,
+              fontWeight: 500,
+            },
           },
-        },
-        `\u2014 ${ref}`,
+          `"${text}"`,
+        ),
+        React.createElement(
+          "div",
+          {
+            style: {
+              display: "flex",
+              fontSize: 30,
+              color: "#c9a84c",
+              marginTop: 55,
+            },
+          },
+          `\u2014 ${ref}`,
+        ),
       ),
-    ),
-    // Never cache: a cached copy would be served without the secret check above.
-    { ...dimensions, headers: { "cache-control": "no-store" } },
-  );
+      // Never cache: a cached copy would be served without the secret check above.
+      { ...dimensions, headers: { "cache-control": "no-store" } },
+    );
+  } catch (err) {
+    await logVercelError({ context: "hadith-card", error: err, page: "/api/hadith-card" });
+    return new Response("Render failed", { status: 500, headers: { "cache-control": "no-store" } });
+  }
 }
