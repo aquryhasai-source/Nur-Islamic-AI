@@ -1,5 +1,5 @@
 {
   "compilerOptions": {
-    "lib": ["ESNext", "DOM"]
+    "lib": ["ESNext", "DOM", "deno.ns"]
   }
 }
