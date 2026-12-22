@@ -161,7 +161,8 @@ Deno.serve(async (req) => {
         sent++;
       } catch (err) {
         failed++;
-        if (err.statusCode === 410 || err.statusCode === 404) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 410 || statusCode === 404) {
           await supabase.from("push_subscriptions").delete().eq("id", sub.id);
         }
       }
