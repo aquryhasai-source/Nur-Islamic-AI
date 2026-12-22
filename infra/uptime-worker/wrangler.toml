@@ -11,8 +11,7 @@ RESEND_FROM_EMAIL = "noreply@nurislamicai.app"
 COOLDOWN_MINUTES = "30"
 DAILY_EMAIL_CAP = "6"
 
-# Optional KV namespace for 2-strike confirmation, cooldown, and daily email cap.
-# Uncomment after creating it: npx wrangler kv namespace create UPTIME_STATE
-# [[kv_namespaces]]
-# binding = "UPTIME_STATE"
-# id = "YOUR_KV_NAMESPACE_ID"
+# KV namespace for 2-strike confirmation, cooldown, and daily email cap.
+[[kv_namespaces]]
+binding = "UPTIME_STATE"
+id = "a0f761a671bc40cba050f7bdb6a36b34"
