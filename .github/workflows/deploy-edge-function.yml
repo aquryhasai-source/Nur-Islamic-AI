@@ -50,9 +50,9 @@ jobs:
       - name: Type-check function (deno check)
         run: |
           if [ -f "supabase/functions/$FUNC/deno.json" ]; then
-            deno check --config "supabase/functions/$FUNC/deno.json" "supabase/functions/$FUNC/index.ts"
+            deno check --node-modules-dir=auto --no-lock --config "supabase/functions/$FUNC/deno.json" "supabase/functions/$FUNC/index.ts"
           else
-            deno check "supabase/functions/$FUNC/index.ts"
+            deno check --node-modules-dir=auto --no-lock "supabase/functions/$FUNC/index.ts"
           fi
       - uses: supabase/setup-cli@v1
         with:
