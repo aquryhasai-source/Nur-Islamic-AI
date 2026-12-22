@@ -79,8 +79,8 @@ Deno.serve(async (req) => {
             payload,
             { TTL: ttl },
           )
-          .catch(async (err) => {
-            if (err.statusCode === 410 || err.statusCode === 404) {
+          .catch(async (err: { statusCode?: number }) => {
+            if (err?.statusCode === 410 || err?.statusCode === 404) {
               await supabase.from("push_subscriptions").delete().eq("id", sub.id);
             }
             throw err;
