@@ -117,6 +117,20 @@ export interface TelegramGateInput {
   severity: ErrorSeverity;
 }
 
+export function countTelegramByBucket(
+  rows: ReadonlyArray<{ meta?: Record<string, unknown> | null }>,
+  source: ErrorSource,
+): number {
+  const isBrowser = source === "browser";
+  let count = 0;
+  for (const row of rows) {
+    const rowSource = row?.meta?.source;
+    const rowIsBrowser = rowSource === "browser";
+    if (isBrowser ? rowIsBrowser : !rowIsBrowser) count++;
+  }
+  return count;
+}
+
 export function evaluateTelegramAlert(input: TelegramGateInput): {
   send: boolean;
   reopened: boolean;
@@ -126,7 +140,8 @@ export function evaluateTelegramAlert(input: TelegramGateInput): {
   if (previousStatus === "ignored") {
     return { send: false, reopened: false, reason: "ignored" };
   }
-  if (hourlyCount >= hourlyCap) {
+  // Critical alerts bypass the hourly cap but still honor the per-error cooldown below.
+  if (severity !== "critical" && hourlyCount >= hourlyCap) {
     return { send: false, reopened: previousStatus === "fixed", reason: "hourly_cap" };
   }
   if (previousStatus === "fixed") {

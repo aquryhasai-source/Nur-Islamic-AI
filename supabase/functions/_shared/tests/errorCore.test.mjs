@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   computeFingerprint,
+  countTelegramByBucket,
   escapeHtml,
   evaluateCriticalEmail,
   evaluateTelegramAlert,
@@ -101,9 +102,47 @@ test("evaluateTelegramAlert handles new, cooldown, cap, ignored, and reopen", ()
       hourlyCap: 15,
       cooldownMs: 1_800_000,
       nowMs: now,
-      severity: "critical",
+      severity: "error",
     }).reason,
     "hourly_cap",
+  );
+  // Critical errors bypass the hourly cap...
+  assert.equal(
+    evaluateTelegramAlert({
+      previousStatus: "open",
+      lastAlertedAt: null,
+      hourlyCount: 15,
+      hourlyCap: 15,
+      cooldownMs: 1_800_000,
+      nowMs: now,
+      severity: "critical",
+    }).send,
+    true,
+  );
+  // ...but still keep the per-error cooldown.
+  assert.equal(
+    evaluateTelegramAlert({
+      previousStatus: "open",
+      lastAlertedAt: new Date(now - 60_000).toISOString(),
+      hourlyCount: 15,
+      hourlyCap: 15,
+      cooldownMs: 1_800_000,
+      nowMs: now,
+      severity: "critical",
+    }).reason,
+    "cooldown",
+  );
+  assert.equal(
+    evaluateTelegramAlert({
+      previousStatus: "open",
+      lastAlertedAt: new Date(now - 2_000_000).toISOString(),
+      hourlyCount: 15,
+      hourlyCap: 15,
+      cooldownMs: 1_800_000,
+      nowMs: now,
+      severity: "critical",
+    }).send,
+    true,
   );
   assert.equal(
     evaluateTelegramAlert({
@@ -184,6 +223,79 @@ test("formatTelegramAlertHtml escapes untrusted error text", () => {
   assert.ok(html.includes("REOPENED CRITICAL"));
   assert.ok(html.includes("&lt;b&gt;boom&lt;/b&gt;"));
   assert.ok(html.includes("https://nurislamicai.app/admin?fp="));
+});
+
+test("after 16 browser errors in an hour, browser is capped while server and critical still alert", () => {
+  const now = 10_000_000;
+  const hourlyCap = 15;
+  const cooldownMs = 1_800_000;
+  const dispatchLog = [];
+
+  // Simulate 16 distinct browser errors arriving in the same hour.
+  let browserSent = 0;
+  let browserBlocked = 0;
+  for (let i = 0; i < 16; i++) {
+    const decision = evaluateTelegramAlert({
+      previousStatus: null,
+      lastAlertedAt: null,
+      hourlyCount: countTelegramByBucket(dispatchLog, "browser"),
+      hourlyCap,
+      cooldownMs,
+      nowMs: now + i * 1000,
+      severity: "error",
+    });
+    if (decision.send) {
+      browserSent++;
+      dispatchLog.push({ meta: { source: "browser", severity: "error" } });
+    } else {
+      assert.equal(decision.reason, "hourly_cap");
+      browserBlocked++;
+    }
+  }
+  assert.equal(browserSent, 15);
+  assert.equal(browserBlocked, 1);
+
+  // A new server error must still alert (0 in non-browser bucket).
+  const serverDecision = evaluateTelegramAlert({
+    previousStatus: null,
+    lastAlertedAt: null,
+    hourlyCount: countTelegramByBucket(dispatchLog, "edge"),
+    hourlyCap,
+    cooldownMs,
+    nowMs: now + 20_000,
+    severity: "error",
+  });
+  assert.equal(serverDecision.send, true);
+  dispatchLog.push({ meta: { source: "edge", severity: "error" } });
+
+  // A critical error must still alert even if its own bucket is also full.
+  for (let i = 0; i < 15; i++) {
+    dispatchLog.push({ meta: { source: "edge", severity: "error" } });
+  }
+  assert.ok(countTelegramByBucket(dispatchLog, "edge") >= hourlyCap);
+  const criticalDecision = evaluateTelegramAlert({
+    previousStatus: null,
+    lastAlertedAt: null,
+    hourlyCount: countTelegramByBucket(dispatchLog, "edge"),
+    hourlyCap,
+    cooldownMs,
+    nowMs: now + 30_000,
+    severity: "critical",
+  });
+  assert.equal(criticalDecision.send, true);
+
+  // Repeated critical error within cooldown is still suppressed.
+  const criticalRepeat = evaluateTelegramAlert({
+    previousStatus: "open",
+    lastAlertedAt: new Date(now + 30_000).toISOString(),
+    hourlyCount: countTelegramByBucket(dispatchLog, "edge"),
+    hourlyCap,
+    cooldownMs,
+    nowMs: now + 60_000,
+    severity: "critical",
+  });
+  assert.equal(criticalRepeat.send, false);
+  assert.equal(criticalRepeat.reason, "cooldown");
 });
 
 test("timingSafeEqualStr compares securely", () => {

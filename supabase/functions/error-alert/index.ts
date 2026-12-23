@@ -12,6 +12,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   computeFingerprint,
+  countTelegramByBucket,
   escapeHtml,
   evaluateCriticalEmail,
   evaluateTelegramAlert,
@@ -38,6 +39,7 @@ const ADMIN_URL = "https://nurislamicai.app/admin";
 
 const TG_COOLDOWN_MS = parseInt(Deno.env.get("ALERT_COOLDOWN_MINUTES") ?? "30", 10) * 60_000;
 const TG_HOURLY_CAP = parseInt(Deno.env.get("ALERT_TELEGRAM_HOURLY_CAP") ?? "15", 10);
+const TG_BROWSER_HOURLY_CAP = parseInt(Deno.env.get("ALERT_TELEGRAM_BROWSER_HOURLY_CAP") ?? String(TG_HOURLY_CAP), 10);
 const EMAIL_DAILY_CAP = parseInt(Deno.env.get("ALERT_EMAIL_DAILY_CAP") ?? "15", 10);
 const EMAIL_COOLDOWN_MS = 60 * 60_000; // 1 hr per fingerprint
 
@@ -140,6 +142,17 @@ async function countDispatches(channel: string, sinceIso: string): Promise<numbe
   return count ?? 0;
 }
 
+async function countTelegramHourlyForSource(source: ErrorSource, sinceIso: string): Promise<number> {
+  const { data } = await supabase
+    .from("alert_dispatch_log")
+    .select("meta")
+    .eq("channel", "telegram")
+    .gte("sent_at", sinceIso)
+    .order("sent_at", { ascending: false })
+    .limit(1000);
+  return countTelegramByBucket(Array.isArray(data) ? data : [], source);
+}
+
 async function recordDispatch(channel: string, kind: string, fingerprint: string | null, meta: Record<string, unknown> = {}) {
   await supabase.from("alert_dispatch_log").insert({
     channel,
@@ -226,13 +239,17 @@ async function processErrorRow(row: ErrorRow): Promise<{ tgSent: boolean; emailS
   ).size;
 
   const previousStatus = existing ? (existing.status as ErrorStatus) : null;
-  const hourlyCount = await countDispatches("telegram", new Date(nowMs - 3600_000).toISOString());
+  const hourlyCount =
+    severity === "critical"
+      ? 0
+      : await countTelegramHourlyForSource(source, new Date(nowMs - 3600_000).toISOString());
+  const hourlyCap = source === "browser" ? TG_BROWSER_HOURLY_CAP : TG_HOURLY_CAP;
 
   const tgGate = evaluateTelegramAlert({
     previousStatus,
     lastAlertedAt: existing?.last_alerted_at ?? null,
     hourlyCount,
-    hourlyCap: TG_HOURLY_CAP,
+    hourlyCap,
     cooldownMs: TG_COOLDOWN_MS,
     nowMs,
     severity,
