@@ -1,2 +1,4 @@
 edge-tts>=7.0.0
 faster-whisper>=1.1.0
+# PyAV 19.2.0 rejects the metadata_errors argument that faster-whisper 1.2.1 passes to av.open()
+av>=11,<19
